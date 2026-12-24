@@ -1,6 +1,8 @@
 //! Replays every recording through `ghostty_terminal` at 80x24 and compares each graded screen
 //! with the expected one. Exits 0 only when the screens that differ are exactly the known misses.
 
+extern crate alloc;
+
 mod recording;
 mod reference;
 

@@ -1,5 +1,7 @@
 //! Measures what libghostty-vt takes from its heap, and prints the figures as Markdown.
 
+extern crate alloc;
+
 mod counting_heap;
 mod flood;
 #[path = "../../screen_grader/src/recording.rs"]

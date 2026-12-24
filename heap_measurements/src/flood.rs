@@ -11,6 +11,32 @@ pub enum Flood {
     Color,
     /// Every cell a letter with four combining marks, every tenth cell with its own hyperlink.
     Marks,
+    /// Text, CSI, OSC and DCS sequences with parameters from a fixed seed. Every fill starts at the
+    /// seed, so a second fill repeats the sequence of the first.
+    #[allow(dead_code, reason = "only stack_measurements writes it")]
+    Mixed,
+}
+
+/// The next number below `bound`, from the xorshift state `random`.
+fn below(random: &mut u64, bound: u64) -> u64 {
+    *random ^= *random << 13;
+    *random ^= *random >> 7;
+    *random ^= *random << 17;
+    *random % bound
+}
+
+fn mixed(out: &mut Chunk<'_>, random: &mut u64) -> core::fmt::Result {
+    let (a, b) = (below(random, 300), below(random, 300));
+    match below(random, 4) {
+        0 => write!(out, "word {a} \u{e9}\u{4e16} {b}\r\n"),
+        1 => {
+            let last = b"@ABCDEFGHJKLMPSTXZdfghlmnrsu"[below(random, 28) as usize];
+            let private = ["", "?", ">"][below(random, 3) as usize];
+            write!(out, "\x1b[{private}{a};{b}{}", char::from(last))
+        }
+        2 => write!(out, "\x1b]{};title {b}\x07", below(random, 120)),
+        _ => write!(out, "\x1bP{a};{b}$qm\x1b\\"),
+    }
 }
 
 struct Chunk<'a> {
@@ -31,7 +57,7 @@ impl Write for Chunk<'_> {
 }
 
 impl Flood {
-    fn item(self, out: &mut Chunk<'_>, n: u64) -> core::fmt::Result {
+    fn item(self, out: &mut Chunk<'_>, n: u64, random: &mut u64) -> core::fmt::Result {
         let letter = char::from(b'a' + (n % 26) as u8);
         match self {
             Flood::Plain => write!(out, "line {n} the quick brown fox jumps over the dog\r\n"),
@@ -50,6 +76,7 @@ impl Flood {
                     write!(out, "{cell}")
                 }
             }
+            Flood::Mixed => mixed(out, random),
         }
     }
 
@@ -59,9 +86,10 @@ impl Flood {
             buffer,
             length_bytes: 0,
         };
+        let mut random = 0x9e37_79b9_7f4a_7c15;
         loop {
             let whole_bytes = out.length_bytes;
-            if self.item(&mut out, *next).is_err() {
+            if self.item(&mut out, *next, &mut random).is_err() {
                 return whole_bytes;
             }
             *next += 1;
