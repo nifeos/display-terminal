@@ -1,5 +1,9 @@
 # Spell checking for the tree, after nifeos/basalt's _typos.toml.
 
+[files]
+# License texts are copied unchanged.
+extend-exclude = ["THIRD-PARTY-NOTICES.md"]
+
 [default]
 # A hex digest prefix is not a word (nife's _typos.toml has the reasoning).
 extend-ignore-re = ["\\b[0-9a-f]{12,}\\b"]

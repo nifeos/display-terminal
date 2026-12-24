@@ -8,6 +8,8 @@ window, built on libghostty-vt. For commits, naming and decisions, nife's skills
 
 - **nife's build never needs Zig.** Zig runs only in this repository. What nife takes is a built
   program, as it takes any package.
+- **Every third-party part that reaches a built program has its notice** in
+  [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **A grade that misses names its reason.** An unexplained miss fails.
 - **New names are provisional.**
 - **Machine-local facts stay out.** Nothing true only of one person's machines goes in this public
