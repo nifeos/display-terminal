@@ -1,0 +1,7 @@
+# The settings of nifeos/basalt's ruff.toml: ruff's defaults plus import order, with lines of 100
+# columns, as the prose and the code use. Name and rule set provisional.
+line-length = 100
+target-version = "py312"
+
+[lint]
+extend-select = ["I"]

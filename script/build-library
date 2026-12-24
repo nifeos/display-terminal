@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Build libghostty-vt for one target and variant, by the recipe of PACKAGING-LIBGHOSTTY.md."""
+
+import argparse
+import collections
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+# Each freestanding entry follows the nife target of the same architecture: no vector or
+# floating-point registers, and strict alignment on aarch64.
+TARGETS = {
+    "host": ["-Dcpu=baseline"],
+    "aarch64": [
+        "-Dtarget=aarch64-freestanding-none",
+        "-Dcpu=generic+v8a+strict_align-neon-fp_armv8",
+    ],
+    "riscv64": ["-Dtarget=riscv64-freestanding-none", "-Dcpu=generic_rv64+m+a+c"],
+    "x86_64": [
+        "-Dtarget=x86_64-freestanding-none",
+        "-Dcpu=x86_64-mmx-sse-sse2-sse3-ssse3-sse4_1-sse4_2-avx-avx2-x87+soft_float",
+    ],
+}
+MODES = ["ReleaseFast", "ReleaseSmall", "ReleaseSafe"]
+FEATURES = {"all": [], "render-state": ["-Dvt-features=-all,+render-state"]}
+# The vector and floating-point registers, the vector masks and predicates, and the control
+# registers of all of these, which trap too. Some instructions that use one do not name it in their
+# operands, so the mnemonic is searched as well. The disassembler writes fpcr and fpsr of aarch64 in
+# capitals.
+REGISTERS = {
+    "aarch64": re.compile(
+        r"\b([qvdshbz]([0-9]|[12][0-9]|3[01])|p([0-9]|1[0-5])|ffr|setffr|(?i:fpcr|fpsr))\b"
+    ),
+    "riscv64": re.compile(
+        r"\b(f[tas]([0-9]|1[01])|f([0-9]|[12][0-9]|3[01])"
+        r"|v([0-9]|[12][0-9]|3[01])|vset\w+|vstart|vxsat|vxrm|vcsr|vl|vtype|vlenb"
+        r"|fcsr|frm|fflags|(frcsr|fscsr|frrm|fsrm|frflags|fsflags)i?)\b"
+    ),
+    "x86_64": re.compile(
+        r"%([xyz]mm|mm[0-7]|k[0-7]|st\b)|\b(v?(ldmxcsr|stmxcsr)|emms|vzero\w+|xsave\w*|xrstor\w*)\b"
+    ),
+}
+
+
+def only_directory(path):
+    (child,) = path.iterdir()
+    return child
+
+
+def forbidden_instructions(archive, target):
+    """Instructions per function that touch a register the nife target does not have."""
+    sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
+    (objdump,) = pathlib.Path(sysroot).glob("lib/rustlib/*/bin/llvm-objdump")
+    listing = subprocess.check_output(
+        [objdump, "-d", "--no-show-raw-insn", archive], text=True, errors="replace"
+    )
+    found, function = collections.Counter(), "?"
+    for line in listing.splitlines():
+        if line.endswith(">:"):
+            function = line.split("<", 1)[1][:-2]
+        match = re.match(r"\s*[0-9a-f]+:\s+(\S+)\s*(.*)", line)
+        if not match:
+            continue
+        mnemonic, operands = match.groups()
+        operands = re.sub(r"<.*>|//.*|#.*|0x[0-9a-f]+", "", operands)
+        # x87 loads and stores through memory name no register.
+        x87 = target == "x86_64" and mnemonic.startswith("f")
+        if x87 or REGISTERS[target].search(f"{mnemonic} {operands}"):
+            found[function] += 1
+    return found
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("unpack_dir", type=pathlib.Path)
+    parser.add_argument("out_dir", type=pathlib.Path)
+    parser.add_argument("--target", choices=TARGETS, required=True)
+    parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument("--features", choices=FEATURES, required=True)
+    arguments = parser.parse_args()
+    unpack = arguments.unpack_dir.resolve()
+    out = arguments.out_dir.resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Under --system Zig crashes when its global cache holds an archive of an optional package that
+    # the library does not use, so every build gets a new cache.
+    cache = tempfile.mkdtemp(prefix="zig-global-", dir=out.parent)
+    try:
+        command = [only_directory(unpack / "zig") / "zig", "build"]
+        command += ["--prefix", out, "--cache-dir", f"{out}.cache"]
+        command += ["--system", only_directory(unpack / "libghostty_vt_deps")]
+        command += [f"-Doptimize={arguments.mode}"]
+        command += TARGETS[arguments.target] + FEATURES[arguments.features]
+        subprocess.run(
+            command,
+            cwd=only_directory(unpack / "libghostty_vt"),
+            env=os.environ | {"ZIG_GLOBAL_CACHE_DIR": cache},
+            check=True,
+        )
+    finally:
+        shutil.rmtree(cache)
+    archive = out / "lib" / "libghostty-vt.a"
+    print(f"built {archive.stat().st_size} bytes")
+    if arguments.target in REGISTERS:
+        found = forbidden_instructions(archive, arguments.target)
+        report = [f"forbidden register instructions: {sum(found.values())}"]
+        report += [f"  {count} {name}" for name, count in found.most_common()]
+        (out / "registers.txt").write_text("\n".join(report) + "\n")
+        print("\n".join(report[:20]))
+        if found:
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
