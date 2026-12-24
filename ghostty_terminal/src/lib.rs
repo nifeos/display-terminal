@@ -44,7 +44,7 @@ pub struct Allocator {
     raw: ffi::Allocator,
     /// The `&'static G` of [`Allocator::new`].
     heap: *const c_void,
-    /// Set when the heap gives no memory. [`Terminal::write`] clears and reads it.
+    /// Set when the heap gives no memory. Calls of [`Terminal`] clear and read it.
     refused: Cell<bool>,
 }
 
@@ -124,10 +124,10 @@ unsafe extern "C" fn free<G: GlobalAlloc>(
     }
 }
 
-/// An owned library object and its destructor.
+/// An owned library object, and its destructor if it may still be called.
 struct Owned<'a> {
     handle: ffi::Handle,
-    free: unsafe extern "C" fn(ffi::Handle),
+    free: Option<unsafe extern "C" fn(ffi::Handle)>,
     allocator: PhantomData<&'a Allocator>,
 }
 
@@ -143,7 +143,7 @@ impl<'a> Owned<'a> {
         check(new(&allocator.raw, &mut handle))?;
         Ok(Owned {
             handle,
-            free,
+            free: Some(free),
             allocator: PhantomData,
         })
     }
@@ -151,8 +151,10 @@ impl<'a> Owned<'a> {
 
 impl Drop for Owned<'_> {
     fn drop(&mut self) {
-        // SAFETY: the handle came from the matching `_new` and is freed only here.
-        unsafe { (self.free)(self.handle) }
+        if let Some(free) = self.free {
+            // SAFETY: the handle came from the matching `_new` and is freed only here.
+            unsafe { free(self.handle) }
+        }
     }
 }
 
@@ -189,62 +191,69 @@ impl<'a> Terminal<'a> {
         self.failed.map_or(Ok(()), Err)
     }
 
-    /// Takes output of a program. Returns no error; see [`Terminal::processing_failed`].
-    ///
-    /// When the allocator refuses memory during a write, the terminal can then only be dropped.
-    /// This does nothing from then on, as after a failed resize. A full heap can also end the
-    /// program inside this call, so give the heap a cap that ordinary use does not reach, and have
-    /// a supervisor restart the program.
-    pub fn write(&mut self, bytes: &[u8]) {
-        if self.failed.is_some() {
-            return;
-        }
+    /// Makes a library call that changes the terminal. Refused memory ends the terminal, whatever
+    /// the call reports, and so does an error. An ended terminal is not passed to the library.
+    fn change(&mut self, call: impl FnOnce(ffi::Handle) -> c_int) -> Result<(), Error> {
+        self.usable()?;
         self.allocator.refused.set(false);
-        // SAFETY: the handle is live and `bytes` is readable for its length.
-        unsafe { ffi::ghostty_terminal_vt_write(self.library.handle, bytes.as_ptr(), bytes.len()) }
-        if self.allocator.refused.get() {
-            self.end(Error::OutOfMemory);
+        let reported = call(self.library.handle);
+        let result = if self.allocator.refused.get() {
+            Err(Error::OutOfMemory)
+        } else {
+            check(reported)
+        };
+        if let Err(error) = result {
+            self.failed = Some(error);
+            self.copy = None;
+            // Dropping the terminal must not pass it to the library either.
+            self.library.free = None;
         }
+        result
     }
 
-    /// Leaves the terminal fit only to be dropped.
-    fn end(&mut self, error: Error) {
-        self.failed = Some(error);
-        self.copy = None;
+    /// Takes output of a program. Returns no error; see [`Terminal::processing_failed`].
+    ///
+    /// When the allocator refuses memory during a write, the terminal has ended, as after a
+    /// failed [`Terminal::resize`]: this does nothing from then on, and the program should restart.
+    /// A full heap can also end the program inside this call, so give the heap a cap that ordinary
+    /// use does not reach, and have a supervisor restart the program.
+    pub fn write(&mut self, bytes: &[u8]) {
+        // The error is kept, and the other calls give it.
+        let _ = self.change(|terminal| {
+            // SAFETY: the handle is live and `bytes` is readable for its length.
+            unsafe { ffi::ghostty_terminal_vt_write(terminal, bytes.as_ptr(), bytes.len()) }
+            ffi::SUCCESS
+        });
     }
 
     /// Changes the size to `columns` by `rows` cells, neither of them zero.
     ///
-    /// A zero size is refused and changes nothing. After any other error the terminal can then
-    /// only be dropped: this, [`Terminal::screen`] and
-    /// [`Terminal::set_maximum_scrollback_size_bytes`] give that error from then on, and
-    /// [`Terminal::write`] does nothing.
+    /// A zero size is refused and changes nothing. When the allocator refuses memory, or the
+    /// library gives another error, the terminal has ended and can then only be dropped: this,
+    /// [`Terminal::screen`] and the calls for the scrollback limit give that error from then on,
+    /// and [`Terminal::write`] does nothing. The memory of an ended terminal stays taken until the
+    /// program ends, about 1.6 MB or more, so the program should restart.
     pub fn resize(&mut self, columns: u16, rows: u16) -> Result<(), Error> {
         self.usable()?;
         if columns == 0 || rows == 0 {
             return Err(Error::Other(ffi::INVALID_VALUE));
         }
         let (width, height) = CELL_SIZE_PIXELS;
-        // SAFETY: the handle is live, and the size is not zero.
-        let result = check(unsafe {
-            ffi::ghostty_terminal_resize(self.library.handle, columns, rows, width, height)
-        });
-        if let Err(error) = result {
-            self.end(error);
-        }
-        result
+        self.change(|terminal| {
+            // SAFETY: the handle is live, and the size is not zero.
+            unsafe { ffi::ghostty_terminal_resize(terminal, columns, rows, width, height) }
+        })
     }
 
     /// Limits the scrollback to about `maximum` bytes. This is an estimate: the library prunes
     /// whole pages, of about 400 KB each, so the default of 10,000 bytes is rounded up to one page.
-    /// Zero disables the scrollback, and `usize::MAX` removes the limit. Gives the error of a
-    /// resize or a write that ended the terminal.
+    /// Zero disables the scrollback, and `usize::MAX` removes the limit. Refused memory or an
+    /// error ends the terminal, as at [`Terminal::resize`].
     pub fn set_maximum_scrollback_size_bytes(&mut self, maximum: usize) -> Result<(), Error> {
-        self.usable()?;
         let value = core::ptr::from_ref(&maximum).cast();
-        // SAFETY: `terminal.h`: this option reads one `size_t`.
-        check(unsafe {
-            ffi::ghostty_terminal_set(self.library.handle, ffi::OPT_SCROLLBACK_MAX_BYTES, value)
+        self.change(|terminal| {
+            // SAFETY: `terminal.h`: this option reads one `size_t`.
+            unsafe { ffi::ghostty_terminal_set(terminal, ffi::OPT_SCROLLBACK_MAX_BYTES, value) }
         })
     }
 
@@ -257,8 +266,9 @@ impl<'a> Terminal<'a> {
     }
 
     /// The limit that [`Terminal::set_maximum_scrollback_size_bytes`] set, or the default, or
-    /// `None` when there is no limit.
+    /// `None` when there is no limit. Gives the error that ended the terminal, if one did.
     pub fn maximum_scrollback_size_bytes(&self) -> Result<Option<usize>, Error> {
+        self.usable()?;
         let mut limit = 0usize;
         // SAFETY: this datum is a `size_t`.
         match unsafe { self.get(ffi::DATA_SCROLLBACK_MAX_BYTES, &mut limit) } {
@@ -268,8 +278,7 @@ impl<'a> Terminal<'a> {
         }
     }
 
-    /// Whether any write so far failed to take effect in full. `true` after a failed resize or a
-    /// refused write.
+    /// Whether any write so far failed to take effect in full. `true` once the terminal has ended.
     pub fn processing_failed(&self) -> bool {
         if self.failed.is_some() {
             return true;
@@ -285,17 +294,26 @@ impl<'a> Terminal<'a> {
     /// The terminal owns the copy because the library copies only the rows marked as changed, and
     /// clears the marks: a copy that read two terminals, or one of two copies of one terminal,
     /// could show an old screen without an error. After an error the copy is dropped, and the next
-    /// call makes a new one, which copies every row; a refusal here ends nothing. Gives the error of
-    /// a resize or a write that ended the terminal.
+    /// call makes a new one, which copies every row. Refused memory gives [`Error::OutOfMemory`]
+    /// and ends nothing. Gives the error that ended the terminal, if one did.
     pub fn screen(&mut self) -> Result<Screen<'_>, Error> {
         self.usable()?;
+        self.allocator.refused.set(false);
         let copy = match self.copy.take() {
-            Some(copy) => copy,
-            None => RenderState::new(self.allocator)?,
+            Some(copy) => Ok(copy),
+            None => RenderState::new(self.allocator),
         };
-        // SAFETY: both handles are live, and neither type is shared between threads.
-        check(unsafe { ffi::ghostty_render_state_update(copy.state.handle, self.library.handle) })?;
-        let copy = self.copy.insert(copy);
+        let copy = copy.and_then(|copy| {
+            // SAFETY: both handles are live, and neither type is shared between threads.
+            check(unsafe {
+                ffi::ghostty_render_state_update(copy.state.handle, self.library.handle)
+            })?;
+            Ok(copy)
+        });
+        if self.allocator.refused.get() {
+            return Err(Error::OutOfMemory);
+        }
+        let copy = self.copy.insert(copy?);
         Ok(Screen {
             state: copy.state.handle,
             rows: &mut copy.rows.handle,

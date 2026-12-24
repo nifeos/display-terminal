@@ -78,6 +78,8 @@ component, whose `llvm-objdump` checks the freestanding builds. `rustup` install
 
 ## BUGS
 
+- A terminal that has ended keeps its memory, about 1.6 MB or more, until the program ends, so the
+  program should restart.
 - A full heap can end the program inside `Terminal::write`, so the heap needs a cap that ordinary
   use does not reach, and a supervisor that restarts the program
   ([nifeos/nife#5222](https://github.com/nifeos/nife/issues/5222)).

@@ -4,17 +4,28 @@ use super::*;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::{alloc::System, boxed::Box, string::String, vec::Vec};
 
-/// The system allocator, counting the live bytes, and refusing when told to.
+/// The system allocator, counting the live bytes and the refusals, and refusing when told to.
 #[derive(Default)]
 struct Counting {
     live: AtomicUsize,
     refuse: AtomicBool,
+    /// The allocations to go until one is refused, itself included, or zero.
+    countdown: AtomicUsize,
+    /// Whether that one starts refusing all of them.
+    from_then_on: AtomicBool,
+    refusals: AtomicUsize,
 }
 
 // SAFETY: every block comes from `System` and goes back to it with the same layout.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if self.refuse.load(Relaxed) {
+        let countdown = self.countdown.load(Relaxed);
+        self.countdown.store(countdown.saturating_sub(1), Relaxed);
+        if countdown == 1 && self.from_then_on.load(Relaxed) {
+            self.refuse.store(true, Relaxed);
+        }
+        if countdown == 1 || self.refuse.load(Relaxed) {
+            self.refusals.fetch_add(1, Relaxed);
             return null_mut();
         }
         self.live.fetch_add(layout.size(), Relaxed);
@@ -167,47 +178,64 @@ fn every_allocation_is_freed() {
     assert_eq!(heap.live.load(Relaxed), 0);
 }
 
-/// Ends a terminal of 100 lines by `refused_call` with a heap that refuses, checks every call once
-/// memory is there again, and checks that the drop frees everything.
-fn only_the_drop_is_left(refused_call: impl FnOnce(&mut Terminal<'_>)) {
-    let heap = heap();
-    let allocator = Allocator::new(heap);
-    {
-        let mut terminal = Terminal::new(&allocator, 80, 24).unwrap();
-        for _ in 0..100 {
-            terminal.write("e\u{301} and a line\r\n".as_bytes());
-        }
-        assert_eq!(text(&mut terminal).len(), 24);
-
-        heap.refuse.store(true, Relaxed);
-        refused_call(&mut terminal);
-        heap.refuse.store(false, Relaxed);
-
-        let refused = Error::OutOfMemory;
-        assert_eq!(terminal.resize(80, 24), Err(refused));
-        assert_eq!(terminal.resize(0, 1), Err(refused));
-        assert_eq!(terminal.screen().err(), Some(refused));
-        assert_eq!(
-            terminal.set_maximum_scrollback_size_bytes(1 << 20),
-            Err(refused)
-        );
-        terminal.write(b"more\r\n");
-        assert!(terminal.processing_failed());
+/// A terminal of 80 by 24 cells that has taken 100 lines and given a screen.
+fn busy<'a>(allocator: &'a Allocator) -> Terminal<'a> {
+    let mut terminal = Terminal::new(allocator, 80, 24).unwrap();
+    for _ in 0..100 {
+        terminal.write("e\u{301} and a line\r\n".as_bytes());
     }
-    assert_eq!(heap.live.load(Relaxed), 0);
+    assert_eq!(text(&mut terminal).len(), 24);
+    terminal
+}
+
+/// Checks every call on a terminal that refused memory has ended, and drops it.
+fn only_the_drop_is_left(mut terminal: Terminal<'_>) {
+    let refused = Error::OutOfMemory;
+    assert_eq!(terminal.resize(80, 24), Err(refused));
+    assert_eq!(terminal.resize(0, 1), Err(refused));
+    assert_eq!(terminal.screen().err(), Some(refused));
+    assert_eq!(
+        terminal.set_maximum_scrollback_size_bytes(1 << 20),
+        Err(refused)
+    );
+    assert_eq!(terminal.maximum_scrollback_size_bytes(), Err(refused));
+    terminal.write(b"more\r\n");
+    assert!(terminal.processing_failed());
 }
 
 #[test]
-fn a_failed_resize_leaves_only_the_drop() {
-    only_the_drop_is_left(|terminal| {
-        assert_eq!(terminal.resize(60, 24), Err(Error::OutOfMemory));
-    });
+fn a_refused_resize_leaves_only_the_drop() {
+    for from_then_on in [false, true] {
+        for nth in 1.. {
+            let heap = heap();
+            let allocator = Allocator::new(heap);
+            let mut terminal = busy(&allocator);
+            heap.from_then_on.store(from_then_on, Relaxed);
+            heap.countdown.store(nth, Relaxed);
+            let result = terminal.resize(60, 24);
+            heap.countdown.store(0, Relaxed);
+            heap.refuse.store(false, Relaxed);
+            if heap.refusals.load(Relaxed) == 0 {
+                assert_eq!(result, Ok(()));
+                assert!(nth > 1, "the resize met no refusal");
+                break;
+            }
+            assert_eq!(result, Err(Error::OutOfMemory), "allocation {nth}");
+            only_the_drop_is_left(terminal);
+        }
+    }
 }
 
 #[test]
 fn a_refused_write_leaves_only_the_drop() {
+    let heap = heap();
+    let allocator = Allocator::new(heap);
+    let mut terminal = busy(&allocator);
+    heap.refuse.store(true, Relaxed);
     // A write that takes memory: a switch to the alternate screen.
-    only_the_drop_is_left(|terminal| terminal.write(b"\x1b[?1049h"));
+    terminal.write(b"\x1b[?1049h");
+    heap.refuse.store(false, Relaxed);
+    only_the_drop_is_left(terminal);
 }
 
 #[test]
