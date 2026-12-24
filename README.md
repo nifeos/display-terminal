@@ -128,8 +128,8 @@ For `aarch64` and `riscv64`, build the library and name the Rust target of each,
 mode. A pull request that changes a pin or the Rust toolchain commits the new figures.
 
 `not processed` means that the library did not process all of the flood, so that figure is not one
-of the whole flood. Each figure holds the frames of the heap, `memory_region_heap`, which the
-library calls.
+of the whole flood. The calls ran with the heap `memory_region_heap`. With a heap that uses more
+stack, every figure but that of `walk` can be higher.
 
 ## What the scripts need
 
