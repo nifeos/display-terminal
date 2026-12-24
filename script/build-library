@@ -27,10 +27,18 @@ TARGETS = {
 }
 MODES = ["ReleaseFast", "ReleaseSmall", "ReleaseSafe"]
 FEATURES = {"all": [], "render-state": ["-Dvt-features=-all,+render-state"]}
+# The vector and floating-point registers, and the control registers, which trap too. Some
+# instructions name their control register only in the mnemonic. The disassembler writes those of
+# aarch64 in capitals.
 REGISTERS = {
-    "aarch64": re.compile(r"\b[qvdshb]([0-9]|[12][0-9]|3[01])\b"),
-    "riscv64": re.compile(r"\b(f[tas]([0-9]|1[01])|f([0-9]|[12][0-9]|3[01]))\b"),
-    "x86_64": re.compile(r"%([xyz]mm|mm[0-7]|st\b)"),
+    "aarch64": re.compile(r"\b([qvdshb]([0-9]|[12][0-9]|3[01])|(?i:fpcr|fpsr))\b"),
+    "riscv64": re.compile(
+        r"\b(f[tas]([0-9]|1[01])|f([0-9]|[12][0-9]|3[01])"
+        r"|fcsr|frm|fflags|(frcsr|fscsr|frrm|fsrm|frflags|fsflags)i?)\b"
+    ),
+    "x86_64": re.compile(
+        r"%([xyz]mm|mm[0-7]|st\b)|\b(v?(ldmxcsr|stmxcsr)|emms|xsave\w*|xrstor\w*)\b"
+    ),
 }
 
 
@@ -57,7 +65,7 @@ def forbidden_instructions(archive, target):
         operands = re.sub(r"<.*>|//.*|#.*|0x[0-9a-f]+", "", operands)
         # x87 loads and stores through memory name no register.
         x87 = target == "x86_64" and mnemonic.startswith("f")
-        if x87 or REGISTERS[target].search(operands):
+        if x87 or REGISTERS[target].search(f"{mnemonic} {operands}"):
             found[function] += 1
     return found
 
