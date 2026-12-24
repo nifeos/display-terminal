@@ -17,6 +17,7 @@ libghostty-vt.
 | `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
 | `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `Screen`, `Error`: the safe layer |
 | `ghostty_terminal/src/tests.rs` | the tests of the safe layer |
+| `recordings/` | recordings of terminal programs and the screens expected of them |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
 | `ruff.toml`, `_typos.toml` | the lint settings |
