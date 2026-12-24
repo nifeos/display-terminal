@@ -58,6 +58,8 @@ jobs:
             rust_target: riscv64imac-unknown-none-elf
           - target: x86_64
             rust_target: x86_64-unknown-none
+            # This target links position-independent by default, and the library does not.
+            rustflags: -C relocation-model=static
     env:
       LIBGHOSTTY_VT_DIRECTORY: ${{ github.workspace }}/work/lib/${{ matrix.target }}
     steps:
@@ -103,11 +105,31 @@ jobs:
               -p heap_measurements --target x86_64-unknown-linux-gnu \
               -- recordings > "$RUNNER_TEMP/results.md"
           diff -u heap_measurements/results.md "$RUNNER_TEMP/results.md"
-      - name: Lint the crate for the bare target
+      # QEMU only runs the measurement, so it has no version: a wrong emulation shows as a difference.
+      - name: Install QEMU
+        if: matrix.target == 'aarch64' || matrix.target == 'riscv64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-user
+      - name: Lint the crates for the bare target
         if: matrix.target != 'host'
         run: |
-          cargo clippy --locked -p ghostty_terminal --target ${{ matrix.rust_target }} \
-              -- -D warnings
-      - name: Build the crate for the bare target
+          cargo clippy --locked -p ghostty_terminal -p stack_measurements \
+              --target ${{ matrix.rust_target }} -- -D warnings
+      - name: Build the crates for the bare target
         if: matrix.target != 'host'
-        run: cargo build --locked -p ghostty_terminal --target ${{ matrix.rust_target }}
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: |
+          cargo build --locked -p ghostty_terminal -p stack_measurements \
+              --target ${{ matrix.rust_target }}
+      - name: Compare the stack with the measured figures
+        if: matrix.target != 'host'
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+          CARGO_TARGET_AARCH64_UNKNOWN_NONE_SOFTFLOAT_RUNNER: qemu-aarch64
+          CARGO_TARGET_RISCV64IMAC_UNKNOWN_NONE_ELF_RUNNER: qemu-riscv64
+        run: |
+          cargo run --release --locked -p stack_measurements --target ${{ matrix.rust_target }} \
+              > "$RUNNER_TEMP/stack.md"
+          diff -u stack_measurements/results/${{ matrix.target }}.md "$RUNNER_TEMP/stack.md"
