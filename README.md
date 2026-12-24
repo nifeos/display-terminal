@@ -23,6 +23,8 @@ libghostty-vt.
 | `screen_grader/src/main.rs` | the replay, the comparison, the known misses and the report |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
+| `.github/workflows/check.yml` | the checks that lint, build the library, test and grade |
+| `script/requirements.txt` | the Python tools of the check, with the hashes of their wheels |
 | `ruff.toml`, `_typos.toml` | the lint settings |
 | `.gitignore` | the directories that builds write |
 | `LICENSE-APACHE`, `LICENSE-MIT` | the license texts |
@@ -93,6 +95,9 @@ the rows listed there, with its reason.
 x86_64 Linux, Python 3.12 or later with `cryptography`, and `rustc` with the `llvm-tools`
 component, whose `llvm-objdump` checks the freestanding builds. `rustup` installs both, with
 `clippy` and `rustfmt`, from `rust-toolchain.toml`.
+
+`script/requirements.txt` pins `cryptography` and the lint tools for the check, with hashes for
+Python 3.14 on x86_64 Linux. With another Python, install `cryptography` yourself.
 
 ## BUGS
 
