@@ -78,6 +78,9 @@ component, whose `llvm-objdump` checks the freestanding builds. `rustup` install
 
 ## BUGS
 
+- A full heap can end the program inside `Terminal::write`, so the heap needs a cap that ordinary
+  use does not reach, and a supervisor that restarts the program
+  ([nifeos/nife#5222](https://github.com/nifeos/nife/issues/5222)).
 - The host library takes the pages of a terminal from the system and not from the caller's
   allocator, so the allocation tests cover pages only against the freestanding x86_64 library.
 - The pinned compiler is the x86_64 Linux one, so nothing builds elsewhere.

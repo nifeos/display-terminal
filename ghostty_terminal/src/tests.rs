@@ -167,8 +167,9 @@ fn every_allocation_is_freed() {
     assert_eq!(heap.live.load(Relaxed), 0);
 }
 
-#[test]
-fn a_failed_resize_leaves_only_the_drop() {
+/// Ends a terminal of 100 lines by `refused_call` with a heap that refuses, checks every call once
+/// memory is there again, and checks that the drop frees everything.
+fn only_the_drop_is_left(refused_call: impl FnOnce(&mut Terminal<'_>)) {
     let heap = heap();
     let allocator = Allocator::new(heap);
     {
@@ -177,12 +178,12 @@ fn a_failed_resize_leaves_only_the_drop() {
             terminal.write("e\u{301} and a line\r\n".as_bytes());
         }
         assert_eq!(text(&mut terminal).len(), 24);
-        let refused = Error::OutOfMemory;
 
         heap.refuse.store(true, Relaxed);
-        assert_eq!(terminal.resize(60, 24), Err(refused));
+        refused_call(&mut terminal);
         heap.refuse.store(false, Relaxed);
 
+        let refused = Error::OutOfMemory;
         assert_eq!(terminal.resize(80, 24), Err(refused));
         assert_eq!(terminal.resize(0, 1), Err(refused));
         assert_eq!(terminal.screen().err(), Some(refused));
@@ -194,6 +195,40 @@ fn a_failed_resize_leaves_only_the_drop() {
         assert!(terminal.processing_failed());
     }
     assert_eq!(heap.live.load(Relaxed), 0);
+}
+
+#[test]
+fn a_failed_resize_leaves_only_the_drop() {
+    only_the_drop_is_left(|terminal| {
+        assert_eq!(terminal.resize(60, 24), Err(Error::OutOfMemory));
+    });
+}
+
+#[test]
+fn a_refused_write_leaves_only_the_drop() {
+    // A write that takes memory: a switch to the alternate screen.
+    only_the_drop_is_left(|terminal| terminal.write(b"\x1b[?1049h"));
+}
+
+#[test]
+fn other_refusals_end_nothing() {
+    let heap = heap();
+    let allocator = Allocator::new(heap);
+    let mut terminal = Terminal::new(&allocator, 2, 1).unwrap();
+    let mut other = Terminal::new(&allocator, 2, 1).unwrap();
+
+    heap.refuse.store(true, Relaxed);
+    assert_eq!(terminal.screen().err(), Some(Error::OutOfMemory));
+    heap.refuse.store(false, Relaxed);
+    terminal.write(b"a");
+    assert_eq!(text(&mut terminal), [["a", ""]]);
+
+    heap.refuse.store(true, Relaxed);
+    other.write(b"\x1b[?1049h");
+    heap.refuse.store(false, Relaxed);
+    assert_eq!(other.screen().err(), Some(Error::OutOfMemory));
+    terminal.write(b"b");
+    assert_eq!(text(&mut terminal), [["a", "b"]]);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 //! constants, layouts and C signatures to the headers. The Rust signatures are read against the
 //! headers by hand.
 
+use core::cell::Cell;
 use core::ffi::{c_int, c_void};
 
 /// `GhosttyTerminal`, `GhosttyRenderState` and the two row handles.
@@ -34,7 +35,7 @@ pub struct AllocatorVtable {
 /// `GhosttyAllocator`
 #[repr(C)]
 pub struct Allocator {
-    pub ctx: *mut c_void,
+    pub ctx: Cell<*mut c_void>,
     pub vtable: *const AllocatorVtable,
 }
 

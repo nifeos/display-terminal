@@ -8,6 +8,7 @@ mod ffi;
 mod tests;
 
 use core::alloc::{GlobalAlloc, Layout};
+use core::cell::Cell;
 use core::ffi::{c_int, c_void};
 use core::marker::PhantomData;
 use core::ptr::{null, null_mut};
@@ -35,8 +36,16 @@ fn check(result: c_int) -> Result<(), Error> {
 
 /// A Rust global allocator in the shape the library takes. It must outlive, unmoved, everything
 /// made from it, which the borrow of [`Terminal`] enforces.
+///
+/// It is neither `Send` nor `Sync`, because of its pointers and `Cell`s, and must stay so: the note
+/// of a refusal is read and written without synchronization.
 pub struct Allocator {
+    /// What the library sees. Its context is the address of this `Allocator`.
     raw: ffi::Allocator,
+    /// The `&'static G` of [`Allocator::new`].
+    heap: *const c_void,
+    /// Set when the heap gives no memory. [`Terminal::write`] clears and reads it.
+    refused: Cell<bool>,
 }
 
 impl Allocator {
@@ -44,9 +53,12 @@ impl Allocator {
     pub fn new<G: GlobalAlloc>(heap: &'static G) -> Self {
         Allocator {
             raw: ffi::Allocator {
-                ctx: core::ptr::from_ref(heap).cast_mut().cast(),
+                // `Owned::new` sets it, once the address is held still by a borrow.
+                ctx: Cell::new(null_mut()),
                 vtable: &const { vtable::<G>() },
             },
+            heap: core::ptr::from_ref(heap).cast(),
+            refused: Cell::new(false),
         }
     }
 }
@@ -73,15 +85,24 @@ unsafe extern "C" fn alloc<G: GlobalAlloc>(
     alignment: u8,
     _: usize,
 ) -> *mut c_void {
+    // SAFETY: the library passes back the `ctx` that `Owned::new` set, the address of an
+    // `Allocator` that stays borrowed while anything made from it lives.
+    let allocator = unsafe { &*ctx.cast::<Allocator>() };
     let Some(layout) = layout(len, alignment) else {
+        if len != 0 {
+            allocator.refused.set(true);
+        }
         return null_mut();
     };
     if len == 0 {
         return core::ptr::without_provenance_mut(layout.align());
     }
-    // SAFETY: the library passes back the `ctx` of `Allocator::new`, a `&'static G`, and the
-    // layout is not empty.
-    unsafe { (*ctx.cast::<G>()).alloc(layout).cast() }
+    // SAFETY: `heap` is the `&'static G` of `Allocator::new`, and the layout is not empty.
+    let memory = unsafe { (*allocator.heap.cast::<G>()).alloc(layout) };
+    if memory.is_null() {
+        allocator.refused.set(true);
+    }
+    memory.cast()
 }
 
 unsafe extern "C" fn free<G: GlobalAlloc>(
@@ -95,9 +116,11 @@ unsafe extern "C" fn free<G: GlobalAlloc>(
         return;
     }
     if let Some(layout) = layout(len, alignment) {
+        // SAFETY: as in `alloc`.
+        let allocator = unsafe { &*ctx.cast::<Allocator>() };
         // SAFETY: `allocator.h`: `memory` came from `alloc` on this `ctx`, and `len` and
         // `alignment` are those it has now.
-        unsafe { (*ctx.cast::<G>()).dealloc(memory.cast(), layout) }
+        unsafe { (*allocator.heap.cast::<G>()).dealloc(memory.cast(), layout) }
     }
 }
 
@@ -115,6 +138,8 @@ impl<'a> Owned<'a> {
         new: impl FnOnce(*const ffi::Allocator, *mut ffi::Handle) -> c_int,
     ) -> Result<Self, Error> {
         let mut handle = null_mut();
+        let context = core::ptr::from_ref(allocator).cast_mut().cast();
+        allocator.raw.ctx.set(context);
         check(new(&allocator.raw, &mut handle))?;
         Ok(Owned {
             handle,
@@ -137,7 +162,7 @@ pub struct Terminal<'a> {
     copy: Option<RenderState<'a>>,
     library: Owned<'a>,
     allocator: &'a Allocator,
-    /// The error of a failed resize, after which the terminal can only be dropped.
+    /// The error that ended the terminal, after which it can only be dropped.
     failed: Option<Error>,
 }
 
@@ -159,26 +184,41 @@ impl<'a> Terminal<'a> {
         })
     }
 
-    /// The error of the failed resize, if there was one.
+    /// The error that ended the terminal, if one did.
     fn usable(&self) -> Result<(), Error> {
         self.failed.map_or(Ok(()), Err)
     }
 
-    /// Takes output of a program. Never fails; see [`Terminal::processing_failed`]. Does nothing
-    /// after a failed resize.
+    /// Takes output of a program. Returns no error; see [`Terminal::processing_failed`].
+    ///
+    /// When the allocator refuses memory during a write, the terminal can then only be dropped.
+    /// This does nothing from then on, as after a failed resize. A full heap can also end the
+    /// program inside this call, so give the heap a cap that ordinary use does not reach, and have
+    /// a supervisor restart the program.
     pub fn write(&mut self, bytes: &[u8]) {
         if self.failed.is_some() {
             return;
         }
+        self.allocator.refused.set(false);
         // SAFETY: the handle is live and `bytes` is readable for its length.
         unsafe { ffi::ghostty_terminal_vt_write(self.library.handle, bytes.as_ptr(), bytes.len()) }
+        if self.allocator.refused.get() {
+            self.end(Error::OutOfMemory);
+        }
+    }
+
+    /// Leaves the terminal fit only to be dropped.
+    fn end(&mut self, error: Error) {
+        self.failed = Some(error);
+        self.copy = None;
     }
 
     /// Changes the size to `columns` by `rows` cells, neither of them zero.
     ///
     /// A zero size is refused and changes nothing. After any other error the terminal can then
     /// only be dropped: this, [`Terminal::screen`] and
-    /// [`Terminal::set_maximum_scrollback_size_bytes`] give that error from then on.
+    /// [`Terminal::set_maximum_scrollback_size_bytes`] give that error from then on, and
+    /// [`Terminal::write`] does nothing.
     pub fn resize(&mut self, columns: u16, rows: u16) -> Result<(), Error> {
         self.usable()?;
         if columns == 0 || rows == 0 {
@@ -190,15 +230,15 @@ impl<'a> Terminal<'a> {
             ffi::ghostty_terminal_resize(self.library.handle, columns, rows, width, height)
         });
         if let Err(error) = result {
-            self.failed = Some(error);
-            self.copy = None;
+            self.end(error);
         }
         result
     }
 
     /// Limits the scrollback to about `maximum` bytes. This is an estimate: the library prunes
     /// whole pages, of about 400 KB each, so the default of 10,000 bytes is rounded up to one page.
-    /// Zero disables the scrollback, and `usize::MAX` removes the limit.
+    /// Zero disables the scrollback, and `usize::MAX` removes the limit. Gives the error of a
+    /// resize or a write that ended the terminal.
     pub fn set_maximum_scrollback_size_bytes(&mut self, maximum: usize) -> Result<(), Error> {
         self.usable()?;
         let value = core::ptr::from_ref(&maximum).cast();
@@ -228,7 +268,8 @@ impl<'a> Terminal<'a> {
         }
     }
 
-    /// Whether any write so far failed to take effect in full. `true` after a failed resize.
+    /// Whether any write so far failed to take effect in full. `true` after a failed resize or a
+    /// refused write.
     pub fn processing_failed(&self) -> bool {
         if self.failed.is_some() {
             return true;
@@ -244,7 +285,8 @@ impl<'a> Terminal<'a> {
     /// The terminal owns the copy because the library copies only the rows marked as changed, and
     /// clears the marks: a copy that read two terminals, or one of two copies of one terminal,
     /// could show an old screen without an error. After an error the copy is dropped, and the next
-    /// call makes a new one, which copies every row.
+    /// call makes a new one, which copies every row; a refusal here ends nothing. Gives the error of
+    /// a resize or a write that ended the terminal.
     pub fn screen(&mut self) -> Result<Screen<'_>, Error> {
         self.usable()?;
         let copy = match self.copy.take() {
