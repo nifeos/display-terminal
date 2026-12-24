@@ -8,6 +8,8 @@ window, built on libghostty-vt. For commits, naming and decisions, nife's skills
 
 - **nife's build never needs Zig.** Zig runs only in this repository. What nife takes is a built
   program, as it takes any package.
+- **A pin changes in a pull request of its own**, which names the release it takes. The pins are
+  in [`pins.toml`](pins.toml).
 - **Every third-party part that reaches a built program has its notice** in
   [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 - **A grade that misses names its reason.** An unexplained miss fails.
