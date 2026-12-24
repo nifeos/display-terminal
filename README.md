@@ -11,12 +11,16 @@ libghostty-vt.
 | `pins.toml` | each archive's version, SHA-256 and publisher's key |
 | `script/fetch` | downloads, verifies and unpacks the pinned archives |
 | `script/build-library` | builds libghostty-vt for one target and variant |
-| `Cargo.toml`, `Cargo.lock` | the Rust workspace, one member |
+| `Cargo.toml`, `Cargo.lock` | the Rust workspace, two members |
 | `rust-toolchain.toml` | the pinned Rust toolchain, its bare targets and `llvm-tools` |
 | `ghostty_terminal/build.rs` | links the library under `LIBGHOSTTY_VT_DIRECTORY` |
 | `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
 | `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `Screen`, `Error`: the safe layer |
 | `ghostty_terminal/src/tests.rs` | the tests of the safe layer |
+| `recordings/` | recordings of terminal programs and the screens expected of them |
+| `screen_grader/src/recording.rs` | the recording format |
+| `screen_grader/src/reference.rs` | the manifest and the expected screens |
+| `screen_grader/src/main.rs` | the replay, the comparison, the known misses and the report |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
 | `ruff.toml`, `_typos.toml` | the lint settings |
@@ -61,15 +65,28 @@ script/build-library work/unpack work/lib/x86_64 --target x86_64 --mode ReleaseS
 LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test --target x86_64-unknown-linux-gnu
 ```
 
-For a bare target, build the library for it and name the matching Rust target:
+For a bare target, build the library for it, name the matching Rust target, and pick the crate with
+`-p`, because `screen_grader` needs `std`:
 
 ```sh
 script/build-library work/unpack work/lib/aarch64 --target aarch64 --mode ReleaseSafe --features render-state
-LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/aarch64 cargo build --target aarch64-unknown-none-softfloat
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/aarch64 cargo build -p ghostty_terminal --target aarch64-unknown-none-softfloat
 ```
 
 The Rust targets for `riscv64` and `x86_64` are `riscv64imac-unknown-none-elf` and
 `x86_64-unknown-none`.
+
+## How to grade
+
+`screen_grader` replays each recording in [`recordings/`](recordings/README.md) through the crate
+and compares the text of each graded screen with the expected one. With the host library built:
+
+```sh
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/host cargo run -p screen_grader -- recordings
+```
+
+It exits 0 only when the screens that differ are exactly the ones in `KNOWN_MISSES`, each in exactly
+the rows listed there, with its reason.
 
 ## What the scripts need
 

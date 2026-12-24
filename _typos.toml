@@ -1,8 +1,8 @@
 # Spell checking for the tree, after nifeos/basalt's _typos.toml.
 
 [files]
-# License texts are copied unchanged.
-extend-exclude = ["THIRD-PARTY-NOTICES.md"]
+# License texts are copied unchanged, and captured data stays as captured.
+extend-exclude = ["THIRD-PARTY-NOTICES.md", "recordings/*.rec", "recordings/*.expected.txt"]
 
 [default]
 # A hex digest prefix is not a word (nife's _typos.toml has the reasoning).
