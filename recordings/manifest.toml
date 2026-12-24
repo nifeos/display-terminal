@@ -1,12 +1,11 @@
-# The terminal replay harness's sessions, one row each, for milestone 705 (the graphical
-# terminal runs full-screen programs)'s step 0a.
+# One row for each recorded session of a terminal program: what ran, under which TERM, when it was
+# captured, what was done in it and how many checkpoints it has, one for each keystroke. The
+# recording (`<name>.rec`), the expected screens (`<name>.expected.txt`) and the row move together;
+# README.md beside this file has the formats and where the screens came from.
 #
-# A session's recording (`<name>.rec`), its expected screens (`<name>.expected.txt`) and its row
-# here move together; the provenance of the screens is in README.md beside them.
-#
-# For a vttest session, `screens` names the screen each checkpoint shows, as conformance.md
-# numbers them, 132-column screens included. An entry that names a screen is graded; `skip`
-# marks the 132-column screens the census excludes and `menu` marks vttest's own menu screens.
+# A vttest session also has `screens`, with one entry for each checkpoint. A number such as "2.7"
+# (screen 7 of vttest menu 2) is graded. `skip` marks a 132-column screen, which is left out, and
+# `menu` marks a vttest menu, which is not graded.
 
 [sessions.vim]
 kind = "census"

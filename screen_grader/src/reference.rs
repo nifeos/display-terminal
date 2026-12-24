@@ -81,20 +81,25 @@ pub fn normalize(row: &str) -> String {
     row.trim_end().into()
 }
 
-/// The screens of an expected file, each of [`ROWS`] rows.
-pub fn screens(text: &str) -> Vec<Vec<String>> {
+/// The screens of an expected file, each of [`ROWS`] rows. Refuses text below the last row.
+pub fn screens(text: &str) -> Result<Vec<Vec<String>>, &'static str> {
     let mut screens: Vec<Vec<String>> = Vec::new();
     for line in text.split('\n') {
         if line.starts_with("@ checkpoint ") {
             screens.push(Vec::new());
         } else if let Some(screen) = screens.last_mut() {
-            screen.push(normalize(line));
+            let row = normalize(line);
+            if screen.len() < usize::from(ROWS) {
+                screen.push(row);
+            } else if !row.is_empty() {
+                return Err("an expected screen has text below its last row");
+            }
         }
     }
     for screen in &mut screens {
         screen.resize(ROWS.into(), String::new());
     }
-    screens
+    Ok(screens)
 }
 
 #[cfg(test)]
@@ -110,6 +115,13 @@ mod tests {
         let labels = |s: &Session| (0..s.checkpoints).map(|i| s.label(i)).collect::<Vec<_>>();
         assert_eq!(labels(&sessions[0]), [Some("0".into()), Some("1".into())]);
         assert_eq!(labels(&sessions[1]), [None, Some("1.1".into()), None]);
+    }
+
+    #[test]
+    fn refuses_text_below_the_last_row() {
+        let full = format!("@ checkpoint 0\n{}", "row\n".repeat(ROWS.into()));
+        assert!(screens(&format!("{full}\n")).is_ok());
+        assert!(screens(&format!("{full}more\n")).is_err());
     }
 
     #[test]

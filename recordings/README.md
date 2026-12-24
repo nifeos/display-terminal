@@ -2,8 +2,9 @@
 
 A copy of `crates/video_terminal/recordings/` in nifeos/nife at
 [`10670e0fc4`](https://github.com/nifeos/nife/tree/10670e0fc4ad96daf477a1096fe89dba060d480a/crates/video_terminal/recordings).
-The recordings and screens are byte for byte the same; `manifest.toml` lacks the `matches` keys,
-which count the matches of nife's engine. They are captured data, so no one edits them to tidy them.
+The recordings and screens are byte for byte the same. They are captured data, so no one edits them
+to tidy them. The rows of `manifest.toml` lack the `matches` keys, which count the matches of nife's
+engine, and its header comment is written for this repository.
 
 One session is a recording, its expected screens and its row in `manifest.toml`, which says what
 ran, under which `TERM` and how many checkpoints it has. The three move together.

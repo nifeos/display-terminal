@@ -66,7 +66,7 @@ fn grade(directory: &Path, session: &Session) -> Result<Vec<(String, bool)>, Str
     let got = replay(&read(format!("{name}.rec"))?).map_err(|e| format!("{name}: {e}"))?;
     let want = String::from_utf8(read(format!("{name}.expected.txt"))?)
         .map_err(|_| format!("{name}: the expected screens are not UTF-8"))?;
-    let want = reference::screens(&want);
+    let want = reference::screens(&want).map_err(|e| format!("{name}: {e}"))?;
     if got.len() != session.checkpoints {
         return Err(format!(
             "{name}: the manifest has {} checkpoints, the recording {}",
