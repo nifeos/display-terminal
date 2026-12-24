@@ -15,7 +15,7 @@ libghostty-vt.
 | `rust-toolchain.toml` | the pinned Rust toolchain, its bare targets and `llvm-tools` |
 | `ghostty_terminal/build.rs` | links the library under `LIBGHOSTTY_VT_DIR` |
 | `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
-| `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `RenderState`, `Error`: the safe layer |
+| `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `Screen`, `Error`: the safe layer |
 | `ghostty_terminal/src/tests.rs` | the tests of the safe layer |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
@@ -52,6 +52,14 @@ LIBGHOSTTY_VT_DIR=$PWD/work/lib/host ZIG=$(echo $PWD/work/unpack/zig/*/zig) carg
 
 The test of the declarations compiles a C file with `ZIG`.
 
+The freestanding x86_64 library takes the pages of a terminal from the caller's allocator. The same
+tests run against it on x86_64 Linux:
+
+```sh
+script/build-library work/unpack work/lib/x86_64 --target x86_64 --mode ReleaseSafe --features render-state
+LIBGHOSTTY_VT_DIR=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test --target x86_64-unknown-linux-gnu
+```
+
 For a bare target, build the library for it and name the matching Rust target:
 
 ```sh
@@ -70,6 +78,8 @@ component, whose `llvm-objdump` checks the freestanding builds. `rustup` install
 
 ## BUGS
 
+- The host library takes the pages of a terminal from the system and not from the caller's
+  allocator, so the allocation tests cover pages only against the freestanding x86_64 library.
 - The pinned compiler is the x86_64 Linux one, so nothing builds elsewhere.
 - The riscv64 library has the medlow code model, so a program that links it must sit below 2 GiB.
 - A killed build leaves its `zig-global-*` directory beside the output.

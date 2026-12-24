@@ -34,10 +34,12 @@ fn heap() -> &'static Counting {
     Box::leak(Box::default())
 }
 
-/// The text of every cell of the last update, by row, after checking the order of the walk.
-fn screen(state: &mut RenderState<'_>) -> Vec<Vec<String>> {
+/// The text of every cell of a new screen, by row, after checking the order of the walk.
+fn text(terminal: &mut Terminal<'_>) -> Vec<Vec<String>> {
     let mut rows: Vec<Vec<String>> = Vec::new();
-    state
+    terminal
+        .screen()
+        .unwrap()
         .walk(|row, column, text| {
             if column == 0 {
                 rows.push(Vec::new());
@@ -56,10 +58,8 @@ fn text_is_walked_back() {
     let allocator = Allocator::new(heap());
     let mut terminal = Terminal::new(&allocator, 4, 3).unwrap();
     terminal.write("ab\r\ne\u{301}f".as_bytes());
-    let mut state = RenderState::new(&allocator).unwrap();
-    state.update(&mut terminal).unwrap();
     assert_eq!(
-        screen(&mut state),
+        text(&mut terminal),
         [
             ["a", "b", "", ""],
             ["e\u{301}", "f", "", ""],
@@ -70,23 +70,24 @@ fn text_is_walked_back() {
 }
 
 #[test]
-fn a_walk_before_the_first_update_gives_no_cells() {
+fn a_second_screen_shows_the_new_row_and_the_others() {
     let allocator = Allocator::new(heap());
-    let mut state = RenderState::new(&allocator).unwrap();
-    assert!(screen(&mut state).is_empty());
+    let mut terminal = Terminal::new(&allocator, 2, 3).unwrap();
+    terminal.write(b"ab\r\ncd\r\nef");
+    assert_eq!(text(&mut terminal), [["a", "b"], ["c", "d"], ["e", "f"]]);
+    terminal.write(b"\x1b[2;1Hxy");
+    assert_eq!(text(&mut terminal), [["a", "b"], ["x", "y"], ["e", "f"]]);
 }
 
 #[test]
-fn the_copy_outlasts_writes_and_the_terminal() {
+fn a_new_terminal_shows_its_own_blank_screen() {
     let allocator = Allocator::new(heap());
-    let mut terminal = Terminal::new(&allocator, 2, 1).unwrap();
-    let mut state = RenderState::new(&allocator).unwrap();
-    terminal.write(b"ab");
-    state.update(&mut terminal).unwrap();
-    terminal.write(b"\rcd");
-    assert_eq!(screen(&mut state), [["a", "b"]]);
-    drop(terminal);
-    assert_eq!(screen(&mut state), [["a", "b"]]);
+    let mut old = Terminal::new(&allocator, 2, 1).unwrap();
+    old.write(b"ab");
+    assert_eq!(text(&mut old), [["a", "b"]]);
+    drop(old);
+    let mut new = Terminal::new(&allocator, 2, 1).unwrap();
+    assert_eq!(text(&mut new), [["", ""]]);
 }
 
 #[test]
@@ -96,38 +97,57 @@ fn a_resize_changes_the_next_walk_and_zero_is_refused() {
     assert_eq!(Terminal::new(&allocator, 0, 1).err(), invalid);
     assert_eq!(Terminal::new(&allocator, 1, 0).err(), invalid);
     let mut terminal = Terminal::new(&allocator, 2, 1).unwrap();
+    assert_eq!(text(&mut terminal), [["", ""]]);
     assert_eq!(terminal.resize(0, 1).err(), invalid);
     assert_eq!(terminal.resize(1, 0).err(), invalid);
     terminal.resize(3, 2).unwrap();
-    let mut state = RenderState::new(&allocator).unwrap();
-    state.update(&mut terminal).unwrap();
-    assert_eq!(screen(&mut state), [["", "", ""], ["", "", ""]]);
+    assert_eq!(text(&mut terminal), [["", "", ""], ["", "", ""]]);
 }
 
 #[test]
 fn the_scrollback_limit_reads_back() {
     let allocator = Allocator::new(heap());
     let mut terminal = Terminal::new(&allocator, 2, 1).unwrap();
-    terminal.set_scrollback_limit_bytes(1 << 20).unwrap();
-    assert_eq!(terminal.scrollback_limit_bytes(), Ok(Some(1 << 20)));
-    terminal.set_scrollback_limit_bytes(usize::MAX).unwrap();
-    assert_eq!(terminal.scrollback_limit_bytes(), Ok(None));
+    terminal.set_maximum_scrollback_size_bytes(1 << 20).unwrap();
+    assert_eq!(terminal.maximum_scrollback_size_bytes(), Ok(Some(1 << 20)));
+    terminal
+        .set_maximum_scrollback_size_bytes(usize::MAX)
+        .unwrap();
+    assert_eq!(terminal.maximum_scrollback_size_bytes(), Ok(None));
 }
 
 #[test]
 fn a_refusing_allocator_gives_out_of_memory() {
     let heap = heap();
     let allocator = Allocator::new(heap);
-    let mut terminal = Terminal::new(&allocator, 2, 1).unwrap();
-    let mut state = RenderState::new(&allocator).unwrap();
-    heap.refuse.store(true, Relaxed);
+    let mut terminal = Terminal::new(&allocator, 500, 4).unwrap();
+    terminal.write(b"\r\n\r\n\r\n0");
+    let mut lines: Vec<String> = ["", "", "", "0"].map(String::from).into();
     let refused = Some(Error::OutOfMemory);
-    assert_eq!(Terminal::new(&allocator, 2, 1).err(), refused);
-    assert_eq!(RenderState::new(&allocator).err(), refused);
-    assert_eq!(state.update(&mut terminal).err(), refused);
+
+    heap.refuse.store(true, Relaxed);
+    assert_eq!(Terminal::new(&allocator, 500, 4).err(), refused);
+    assert_eq!(terminal.screen().err(), refused);
     heap.refuse.store(false, Relaxed);
-    assert_eq!(state.update(&mut terminal).err(), refused);
-    assert_eq!(state.walk(|_, _, _| {}).err(), refused);
+
+    // Lines with ever more clusters, so that later screens have to allocate, and enough of them
+    // that the screen comes to lie across two of the pages of the library. Every row is checked,
+    // whether or not it changed since the last screen.
+    let mut refusals = 0;
+    for number in 1..250 {
+        let line = std::format!("{number}{}", "e\u{301}".repeat(number / 10));
+        terminal.write(std::format!("\r\n{line}").as_bytes());
+        lines.push(line);
+        heap.refuse.store(true, Relaxed);
+        if let Err(error) = terminal.screen() {
+            assert_eq!(Some(error), refused);
+            refusals += 1;
+        }
+        heap.refuse.store(false, Relaxed);
+        let shown: Vec<String> = text(&mut terminal).iter().map(|row| row.concat()).collect();
+        assert_eq!(shown, lines[lines.len() - 4..]);
+    }
+    assert_ne!(refusals, 0);
 }
 
 #[test]
@@ -136,14 +156,21 @@ fn every_allocation_is_freed() {
     let allocator = Allocator::new(heap);
     {
         let mut terminal = Terminal::new(&allocator, 80, 24).unwrap();
-        let mut state = RenderState::new(&allocator).unwrap();
         for _ in 0..100 {
             terminal.write("e\u{301} and a line\r\n".as_bytes());
         }
+        assert_eq!(text(&mut terminal).len(), 24);
         terminal.resize(40, 12).unwrap();
-        state.update(&mut terminal).unwrap();
-        assert_eq!(screen(&mut state).len(), 12);
+        assert_eq!(text(&mut terminal).len(), 12);
         assert_ne!(heap.live.load(Relaxed), 0);
     }
     assert_eq!(heap.live.load(Relaxed), 0);
+}
+
+#[test]
+fn the_column_after_a_wide_character_is_empty() {
+    let allocator = Allocator::new(heap());
+    let mut terminal = Terminal::new(&allocator, 5, 1).unwrap();
+    terminal.write("a\u{4e2d}b".as_bytes());
+    assert_eq!(text(&mut terminal), [["a", "\u{4e2d}", "", "b", ""]]);
 }

@@ -34,7 +34,7 @@ fn check(result: c_int) -> Result<(), Error> {
 }
 
 /// A Rust global allocator in the shape the library takes. It must outlive, unmoved, everything
-/// made from it, which the borrows of [`Terminal`] and [`RenderState`] enforce.
+/// made from it, which the borrow of [`Terminal`] enforces.
 pub struct Allocator {
     raw: ffi::Allocator,
 }
@@ -132,7 +132,12 @@ impl Drop for Owned<'_> {
 }
 
 /// The state of a terminal: what the bytes written to it have put on its screen and scrollback.
-pub struct Terminal<'a>(Owned<'a>);
+pub struct Terminal<'a> {
+    /// The copy that [`Terminal::screen`] reads, made on its first call.
+    copy: Option<RenderState<'a>>,
+    library: Owned<'a>,
+    allocator: &'a Allocator,
+}
 
 impl<'a> Terminal<'a> {
     /// Makes a terminal of `columns` by `rows` cells, neither of them zero.
@@ -140,32 +145,40 @@ impl<'a> Terminal<'a> {
         if columns == 0 || rows == 0 {
             return Err(Error::Other(ffi::INVALID_VALUE));
         }
-        Owned::new(allocator, ffi::ghostty_terminal_free, |a, out| {
+        let library = Owned::new(allocator, ffi::ghostty_terminal_free, |a, out| {
             // SAFETY: `terminal.h`: the allocator outlives the terminal, the size is not zero.
             unsafe { ffi::ghostty_terminal_new(a, out, columns, rows) }
+        })?;
+        Ok(Terminal {
+            copy: None,
+            library,
+            allocator,
         })
-        .map(Terminal)
     }
 
     /// Takes output of a program. Never fails; see [`Terminal::processing_failed`].
     pub fn write(&mut self, bytes: &[u8]) {
         // SAFETY: the handle is live and `bytes` is readable for its length.
-        unsafe { ffi::ghostty_terminal_vt_write(self.0.handle, bytes.as_ptr(), bytes.len()) }
+        unsafe { ffi::ghostty_terminal_vt_write(self.library.handle, bytes.as_ptr(), bytes.len()) }
     }
 
     /// Changes the size to `columns` by `rows` cells, neither of them zero.
     pub fn resize(&mut self, columns: u16, rows: u16) -> Result<(), Error> {
         let (width, height) = CELL_SIZE_PIXELS;
         // SAFETY: the handle is live; the library rejects a zero size.
-        check(unsafe { ffi::ghostty_terminal_resize(self.0.handle, columns, rows, width, height) })
+        check(unsafe {
+            ffi::ghostty_terminal_resize(self.library.handle, columns, rows, width, height)
+        })
     }
 
-    /// Limits the memory of the scrollback. `usize::MAX` removes the limit.
-    pub fn set_scrollback_limit_bytes(&mut self, limit: usize) -> Result<(), Error> {
-        let value = core::ptr::from_ref(&limit).cast();
+    /// Limits the scrollback to about `maximum` bytes. This is an estimate: the library prunes
+    /// whole pages, of about 400 KB each, so the default of 10,000 bytes is rounded up to one page.
+    /// Zero disables the scrollback, and `usize::MAX` removes the limit.
+    pub fn set_maximum_scrollback_size_bytes(&mut self, maximum: usize) -> Result<(), Error> {
+        let value = core::ptr::from_ref(&maximum).cast();
         // SAFETY: `terminal.h`: this option reads one `size_t`.
         check(unsafe {
-            ffi::ghostty_terminal_set(self.0.handle, ffi::OPT_SCROLLBACK_MAX_BYTES, value)
+            ffi::ghostty_terminal_set(self.library.handle, ffi::OPT_SCROLLBACK_MAX_BYTES, value)
         })
     }
 
@@ -174,11 +187,12 @@ impl<'a> Terminal<'a> {
     unsafe fn get<T>(&self, data: c_int, out: &mut T) -> Result<(), Error> {
         let out = core::ptr::from_mut(out).cast();
         // SAFETY: the handle is live, and the caller gave the type of `data`.
-        check(unsafe { ffi::ghostty_terminal_get(self.0.handle, data, out) })
+        check(unsafe { ffi::ghostty_terminal_get(self.library.handle, data, out) })
     }
 
-    /// The byte limit of the scrollback, or `None` when there is none.
-    pub fn scrollback_limit_bytes(&self) -> Result<Option<usize>, Error> {
+    /// The limit that [`Terminal::set_maximum_scrollback_size_bytes`] set, or the default, or
+    /// `None` when there is no limit.
+    pub fn maximum_scrollback_size_bytes(&self) -> Result<Option<usize>, Error> {
         let mut limit = 0usize;
         // SAFETY: this datum is a `size_t`.
         match unsafe { self.get(ffi::DATA_SCROLLBACK_MAX_BYTES, &mut limit) } {
@@ -195,20 +209,38 @@ impl<'a> Terminal<'a> {
         let result = unsafe { self.get(ffi::DATA_VT_PROCESSING_ERROR, &mut failed) };
         result.is_err() || failed
     }
+
+    /// Brings the copy of the screen up to date and gives it to read.
+    ///
+    /// The terminal owns the copy because the library copies only the rows marked as changed, and
+    /// clears the marks: a copy that read two terminals, or one of two copies of one terminal,
+    /// could show an old screen without an error. After an error the copy is dropped, and the next
+    /// call makes a new one, which copies every row.
+    pub fn screen(&mut self) -> Result<Screen<'_>, Error> {
+        let copy = match self.copy.take() {
+            Some(copy) => copy,
+            None => RenderState::new(self.allocator)?,
+        };
+        // SAFETY: both handles are live, and neither type is shared between threads.
+        check(unsafe { ffi::ghostty_render_state_update(copy.state.handle, self.library.handle) })?;
+        let copy = self.copy.insert(copy);
+        Ok(Screen {
+            state: copy.state.handle,
+            rows: &mut copy.rows.handle,
+            cells: &mut copy.cells.handle,
+        })
+    }
 }
 
-/// A copy of the screen of a [`Terminal`], as of the last update.
-pub struct RenderState<'a> {
+/// The library's copy of a screen, and the two objects that read it.
+struct RenderState<'a> {
     state: Owned<'a>,
     rows: Owned<'a>,
     cells: Owned<'a>,
-    /// The error of a failed update, after which the copy is incomplete.
-    failed: Option<Error>,
 }
 
 impl<'a> RenderState<'a> {
-    /// Makes an empty copy, which has no cells before the first update.
-    pub fn new(allocator: &'a Allocator) -> Result<Self, Error> {
+    fn new(allocator: &'a Allocator) -> Result<Self, Error> {
         let state = Owned::new(
             allocator,
             ffi::ghostty_render_state_free,
@@ -227,55 +259,39 @@ impl<'a> RenderState<'a> {
             // SAFETY: as above.
             |a, out| unsafe { ffi::ghostty_render_state_row_cells_new(a, out) },
         )?;
-        Ok(RenderState {
-            state,
-            rows,
-            cells,
-            failed: None,
-        })
+        Ok(RenderState { state, rows, cells })
     }
+}
 
-    /// Copies the screen of `terminal`, which clears its marks of what changed. After an error the
-    /// copy is incomplete, so this and [`RenderState::walk`] give that error from then on.
-    pub fn update(&mut self, terminal: &mut Terminal<'_>) -> Result<(), Error> {
-        if let Some(error) = self.failed {
-            return Err(error);
-        }
-        // SAFETY: both handles are live, and neither type is shared between threads.
-        let result = check(unsafe {
-            ffi::ghostty_render_state_update(self.state.handle, terminal.0.handle)
-        });
-        self.failed = result.err();
-        result
-    }
+/// The screen of a [`Terminal`], as [`Terminal::screen`] found it. It borrows the terminal.
+pub struct Screen<'t> {
+    state: ffi::Handle,
+    rows: &'t mut ffi::Handle,
+    cells: &'t mut ffi::Handle,
+}
 
-    /// Calls `cell` with the row, column and text of every cell of the last update, in order. A
-    /// cell with no text gives `""`, and a cluster over 128 bytes gives U+FFFD.
+impl Screen<'_> {
+    /// Calls `cell` with the row, column and text of every cell, in order. A cell with no text
+    /// gives `""`, and so does the column after a wide character. A cluster over 128 bytes gives
+    /// U+FFFD.
     pub fn walk(&mut self, mut cell: impl FnMut(u16, u16, &str)) -> Result<(), Error> {
-        if let Some(error) = self.failed {
-            return Err(error);
-        }
-        let iterator = core::ptr::from_mut(&mut self.rows.handle).cast();
+        let iterator = core::ptr::from_mut(self.rows).cast();
         // SAFETY: `render.h`: this datum fills a row iterator made by `_new`. It borrows the
-        // state until the next update, which `&mut self` holds off.
+        // state until the next update, which the borrow of the terminal holds off.
         check(unsafe {
-            ffi::ghostty_render_state_get(
-                self.state.handle,
-                ffi::RENDER_DATA_ROW_ITERATOR,
-                iterator,
-            )
+            ffi::ghostty_render_state_get(self.state, ffi::RENDER_DATA_ROW_ITERATOR, iterator)
         })?;
         let mut row = 0;
         // SAFETY: the iterator was just filled. `_next` visits every row, dirty or not.
-        while unsafe { ffi::ghostty_render_state_row_iterator_next(self.rows.handle) } {
-            let cells = core::ptr::from_mut(&mut self.cells.handle).cast();
+        while unsafe { ffi::ghostty_render_state_row_iterator_next(*self.rows) } {
+            let cells = core::ptr::from_mut(self.cells).cast();
             // SAFETY: the iterator is on a row, and this datum fills a cells object.
             check(unsafe {
-                ffi::ghostty_render_state_row_get(self.rows.handle, ffi::ROW_DATA_CELLS, cells)
+                ffi::ghostty_render_state_row_get(*self.rows, ffi::ROW_DATA_CELLS, cells)
             })?;
             let mut column = 0;
             // SAFETY: the cells object was just filled.
-            while unsafe { ffi::ghostty_render_state_row_cells_next(self.cells.handle) } {
+            while unsafe { ffi::ghostty_render_state_row_cells_next(*self.cells) } {
                 let mut bytes = [0u8; 128];
                 let mut buffer = ffi::Buffer {
                     ptr: bytes.as_mut_ptr(),
@@ -285,7 +301,7 @@ impl<'a> RenderState<'a> {
                 // SAFETY: the cells object is on a cell; `ptr` is writable for `cap` bytes.
                 let result = unsafe {
                     ffi::ghostty_render_state_row_cells_get(
-                        self.cells.handle,
+                        *self.cells,
                         ffi::CELLS_DATA_GRAPHEMES_UTF8,
                         core::ptr::from_mut(&mut buffer).cast(),
                     )
