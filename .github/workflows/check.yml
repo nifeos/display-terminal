@@ -1,0 +1,102 @@
+name: check
+on:
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+defaults:
+  run:
+    shell: bash
+# The names of the jobs are the names of the checks that guard `main`. No job or trigger is
+# conditional, so none of them can be green without running.
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install the Python tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes --only-binary :all: \
+              -r script/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Check the format of the Rust code
+        run: cargo fmt --check
+      # ruff does not find a Python file without an extension, so both are named.
+      - name: Lint the scripts
+        if: ${{ !cancelled() }}
+        run: ruff check script/fetch script/build-library
+      - name: Check the format of the scripts
+        if: ${{ !cancelled() }}
+        run: ruff format --check script/fetch script/build-library
+      - name: Check the spelling
+        if: ${{ !cancelled() }}
+        run: typos
+
+  library:
+    name: library (${{ matrix.target }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [host, aarch64, riscv64, x86_64]
+        include:
+          - target: aarch64
+            rust_target: aarch64-unknown-none-softfloat
+          - target: riscv64
+            rust_target: riscv64imac-unknown-none-elf
+          - target: x86_64
+            rust_target: x86_64-unknown-none
+    env:
+      LIBGHOSTTY_VT_DIRECTORY: ${{ github.workspace }}/work/lib/${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Cache the archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: work/dl
+          key: archives-${{ hashFiles('pins.toml') }}
+      - name: Install the Python tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes --only-binary :all: \
+              -r script/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Fetch and verify the archives
+        run: script/fetch work/dl work/unpack
+      - name: Build the library
+        run: |
+          script/build-library work/unpack "$LIBGHOSTTY_VT_DIRECTORY" \
+              --target ${{ matrix.target }} --mode ReleaseSafe --features render-state
+      - name: Lint the crates on the host
+        if: matrix.target == 'host'
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test the crates on the host
+        if: matrix.target == 'host'
+        run: ZIG=$(echo "$PWD"/work/unpack/zig/*/zig) cargo test
+      - name: Grade the recordings
+        if: matrix.target == 'host'
+        run: cargo run -p screen_grader -- recordings
+      - name: Test the crate against the freestanding library on Linux
+        if: matrix.target == 'x86_64'
+        run: |
+          ZIG=$(echo "$PWD"/work/unpack/zig/*/zig) RUSTFLAGS="-C relocation-model=static" \
+              cargo test --target x86_64-unknown-linux-gnu
+      - name: Lint the crate for the bare target
+        if: matrix.target != 'host'
+        run: cargo clippy -p ghostty_terminal --target ${{ matrix.rust_target }} -- -D warnings
+      - name: Build the crate for the bare target
+        if: matrix.target != 'host'
+        run: cargo build -p ghostty_terminal --target ${{ matrix.rust_target }}
