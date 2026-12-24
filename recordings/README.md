@@ -20,14 +20,15 @@ then events to the end of the file, each:
     0x01  u32 little-endian length, that many bytes   one keystroke the user sent
 ```
 
-Each keystroke is a checkpoint: the screen after all the output before it, on 80 columns by
-24 rows. The keystroke itself never goes to the terminal.
+Each keystroke is a checkpoint: the screen after all the output before it. The terminal starts with
+80 columns and 24 rows, and a program may switch it to 132 columns. The keystroke itself never goes
+to the terminal.
 
 ## The expected screens, `<name>.expected.txt`
 
 Each graded checkpoint is a line that begins with `@ checkpoint `, then the rows of the screen as
-text, with trailing blanks trimmed and control characters as blanks. Colors, attributes and the
-cursor are not recorded. A session of `kind = "vttest"` grades only the checkpoints that its
+text, with trailing blanks trimmed and control characters as blanks. A wide character is followed by
+a blank for its second column. Colors, attributes and the cursor are not recorded. A session of `kind = "vttest"` grades only the checkpoints that its
 `screens` list numbers.
 
 The screens are the output of `alacritty_terminal` 0.26.0, generated on 2026-10-28 (UTC), except

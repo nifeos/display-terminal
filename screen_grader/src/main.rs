@@ -37,6 +37,14 @@ const KNOWN_MISSES: &[KnownMiss] = &[KnownMiss {
              reference keeps it",
 }];
 
+impl KnownMiss {
+    /// Whether this entry lists this screen with exactly these differing rows.
+    fn lists(&self, name: &str, label: &str, rows: &Rows) -> bool {
+        let got = rows.iter().map(|(row, text)| (*row, text.as_str()));
+        self.recording == name && self.checkpoint == label && self.rows.iter().copied().eq(got)
+    }
+}
+
 /// The rows of the screen at every checkpoint of a recording.
 fn replay(recording: &[u8]) -> Result<Vec<Vec<String>>, String> {
     let events = recording::events(recording)?;
@@ -119,24 +127,26 @@ fn verdict(known: &[KnownMiss], misses: &[(String, String, Rows)]) -> (Vec<Strin
     let mut lines = Vec::new();
     let mut exact = true;
     for (name, label, rows) in misses {
-        let got = || rows.iter().map(|(row, text)| (*row, text.as_str()));
-        let found = known.iter().find(|k| {
-            k.recording == name && k.checkpoint == label && k.rows.iter().copied().eq(got())
-        });
-        match found {
+        match known.iter().find(|k| k.lists(name, label, rows)) {
             Some(k) => lines.push(format!("known miss: {name} {label}: {}", k.reason)),
             None => {
                 lines.push(format!("UNEXPECTED miss: {name} {label}"));
-                lines.extend(got().map(|(row, text)| format!("  row {row}: {text:?}")));
+                lines.extend(
+                    rows.iter()
+                        .map(|(row, text)| format!("  row {row}: {text:?}")),
+                );
                 exact = false;
             }
         }
     }
     for k in known {
-        let (name, label) = (k.recording, k.checkpoint);
-        if !misses.iter().any(|(n, l, _)| n == name && l == label) {
+        if !misses
+            .iter()
+            .any(|(name, label, rows)| k.lists(name, label, rows))
+        {
             lines.push(format!(
-                "UNEXPECTED match: {name} {label} is listed as a miss"
+                "UNEXPECTED: the listed miss {} {} was not seen as listed",
+                k.recording, k.checkpoint
             ));
             exact = false;
         }
@@ -255,9 +265,20 @@ mod tests {
         let (lines, exact) = verdict(known, &[miss("a", 1, "x"), miss("b", 1, "x")]);
         assert!(!exact);
         assert_eq!(lines[1..], ["UNEXPECTED miss: b 0", "  row 1: \"x\""]);
+        let unseen = "UNEXPECTED: the listed miss a 0 was not seen as listed";
         let (lines, exact) = verdict(known, &[]);
         assert!(!exact);
-        assert_eq!(lines, ["UNEXPECTED match: a 0 is listed as a miss"]);
+        assert_eq!(lines, [unseen]);
+        let entry = |rows| KnownMiss {
+            recording: "a",
+            checkpoint: "0",
+            rows,
+            reason: "why",
+        };
+        let stale = &[entry(&[(2, "stale")]), entry(&[(1, "x")])];
+        let (lines, exact) = verdict(stale, &[miss("a", 1, "x")]);
+        assert!(!exact);
+        assert_eq!(lines[1..], [unseen]);
     }
 
     #[test]

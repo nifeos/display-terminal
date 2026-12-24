@@ -65,11 +65,12 @@ script/build-library work/unpack work/lib/x86_64 --target x86_64 --mode ReleaseS
 LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test --target x86_64-unknown-linux-gnu
 ```
 
-For a bare target, build the library for it and name the matching Rust target:
+For a bare target, build the library for it, name the matching Rust target, and pick the crate with
+`-p`, because `screen_grader` needs `std`:
 
 ```sh
 script/build-library work/unpack work/lib/aarch64 --target aarch64 --mode ReleaseSafe --features render-state
-LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/aarch64 cargo build --target aarch64-unknown-none-softfloat
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/aarch64 cargo build -p ghostty_terminal --target aarch64-unknown-none-softfloat
 ```
 
 The Rust targets for `riscv64` and `x86_64` are `riscv64imac-unknown-none-elf` and
@@ -84,8 +85,8 @@ and compares the text of each graded screen with the expected one. With the host
 LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/host cargo run -p screen_grader -- recordings
 ```
 
-It exits 0 only when the screens that differ are exactly the ones in `KNOWN_MISSES`, each with its
-reason.
+It exits 0 only when the screens that differ are exactly the ones in `KNOWN_MISSES`, each in exactly
+the rows listed there, with its reason.
 
 ## What the scripts need
 
