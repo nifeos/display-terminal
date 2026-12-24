@@ -33,7 +33,7 @@ FEATURES = {"all": [], "render-state": ["-Dvt-features=-all,+render-state"]}
 # capitals.
 REGISTERS = {
     "aarch64": re.compile(
-        r"\b([qvdshbz]([0-9]|[12][0-9]|3[01])|p([0-9]|1[0-5])|ffr|(?i:fpcr|fpsr))\b"
+        r"\b([qvdshbz]([0-9]|[12][0-9]|3[01])|p([0-9]|1[0-5])|ffr|setffr|(?i:fpcr|fpsr))\b"
     ),
     "riscv64": re.compile(
         r"\b(f[tas]([0-9]|1[01])|f([0-9]|[12][0-9]|3[01])"
