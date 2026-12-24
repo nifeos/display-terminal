@@ -7,8 +7,8 @@ publish.workspace = true
 
 [dependencies]
 ghostty_terminal = { path = "../ghostty_terminal" }
-# The heap that a nife program has, and the address type of its page source. Only this program
-# takes them.
+# The heap that a nife program has, and the address type of its page source. Only the two
+# measurement programs take them.
 memory_address_kinds = { git = "https://github.com/partsfoundry/memory_address_kinds", rev = "708ac40ed8bbff77d27d8727938f4d90e5e0404d" }
 memory_region_heap = { git = "https://github.com/nifeos/memory_region_heap", rev = "d61dc5f9e2bd001e3bd23aeef2a6a52c0c49c66b" }
 

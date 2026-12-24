@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["ghostty_terminal", "heap_measurements", "screen_grader"]
+members = ["ghostty_terminal", "heap_measurements", "screen_grader", "stack_measurements"]
+# The members that build with `std`. `stack_measurements` is a `no_main` program for the bare
+# targets, which the host cannot build, so those jobs name it with `-p`.
+default-members = ["ghostty_terminal", "heap_measurements", "screen_grader"]
 
 [workspace.package]
 version = "0.0.0"

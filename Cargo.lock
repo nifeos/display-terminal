@@ -74,6 +74,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "stack_measurements"
+version = "0.0.0"
+dependencies = [
+ "ghostty_terminal",
+ "memory_address_kinds",
+ "memory_region_heap",
+]
+
+[[package]]
 name = "talc"
 version = "5.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
