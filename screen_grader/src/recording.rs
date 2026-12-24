@@ -1,5 +1,8 @@
 //! The recording format, which `recordings/README.md` describes.
 
+// Named, so that a program without `std` can include this file.
+use alloc::vec::Vec;
+
 /// The magic `NVTR` and the version, 1.
 const HEADER: &[u8] = b"NVTR\x01\x00";
 

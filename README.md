@@ -11,7 +11,7 @@ libghostty-vt.
 | `pins.toml` | each archive's version, SHA-256 and publisher's key |
 | `script/fetch` | downloads, verifies and unpacks the pinned archives |
 | `script/build-library` | builds libghostty-vt for one target and variant |
-| `Cargo.toml`, `Cargo.lock` | the Rust workspace, three members |
+| `Cargo.toml`, `Cargo.lock` | the Rust workspace, four members |
 | `rust-toolchain.toml` | the pinned Rust toolchain, its bare targets and `llvm-tools` |
 | `ghostty_terminal/build.rs` | links the library under `LIBGHOSTTY_VT_DIRECTORY` |
 | `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
@@ -22,12 +22,16 @@ libghostty-vt.
 | `heap_measurements/src/counting_heap.rs` | the heap under measurement, which counts |
 | `heap_measurements/src/flood.rs` | the generated floods |
 | `heap_measurements/results.md` | the measured figures, as the program printed them |
+| `stack_measurements/src/main.rs` | the cases of the stack measurement and its table |
+| `stack_measurements/src/meter.rs` | the painted stack that measures a call |
+| `stack_measurements/src/machine.rs` | the start, the switch of stacks and the system calls of each target |
+| `stack_measurements/results/` | the measured figures of each target, as the program printed them |
 | `screen_grader/src/recording.rs` | the recording format |
 | `screen_grader/src/reference.rs` | the manifest and the expected screens |
 | `screen_grader/src/main.rs` | the replay, the comparison, the known misses and the report |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
-| `.github/workflows/check.yml` | the checks that lint, build the library, test, grade and compare the heap with the measured figures |
+| `.github/workflows/check.yml` | the checks that lint, build the library, test, grade and compare the heap and the stack with the measured figures |
 | `script/requirements.txt` | the Python tools of the check, with the hashes of their wheels |
 | `ruff.toml`, `_typos.toml` | the lint settings |
 | `.gitignore` | the directories that builds write |
@@ -72,7 +76,7 @@ LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=stat
 ```
 
 For a bare target, build the library for it, name the matching Rust target, and pick the crate with
-`-p`, because `screen_grader` needs `std`:
+`-p`, because `screen_grader` and `heap_measurements` need `std`:
 
 ```sh
 script/build-library work/unpack work/lib/aarch64 --target aarch64 --mode ReleaseSafe --features render-state
@@ -108,11 +112,31 @@ case runs under a heap of 8,388,608 bytes without a refusal. `processed` is `no`
 did not process all the output, which can happen without a refusal, so the figures of that row are
 not those of the whole flood.
 
+## How to measure the stack
+
+`stack_measurements` prints how much stack each call of the library takes. It is a Linux process
+built for a bare target, with the library for that target. For x86_64:
+
+```sh
+script/build-library work/unpack work/lib/x86_64 --target x86_64 --mode ReleaseSafe --features render-state
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" cargo run --release --locked -p stack_measurements --target x86_64-unknown-none > stack_measurements/results/x86_64.md
+```
+
+For `aarch64` and `riscv64`, build the library and name the Rust target of each, leave out
+`RUSTFLAGS`, and set `CARGO_TARGET_AARCH64_UNKNOWN_NONE_SOFTFLOAT_RUNNER=qemu-aarch64` or
+`CARGO_TARGET_RISCV64IMAC_UNKNOWN_NONE_ELF_RUNNER=qemu-riscv64`, which run it under QEMU's user
+mode. A pull request that changes a pin or the Rust toolchain commits the new figures.
+
+`not processed` means that the library did not process all of the flood, so that figure is not one
+of the whole flood. The calls ran with the heap `memory_region_heap`. With a heap that uses more
+stack, every figure but that of `walk` can be higher.
+
 ## What the scripts need
 
 x86_64 Linux, Python 3.12 or later with `cryptography`, and `rustc` with the `llvm-tools`
 component, whose `llvm-objdump` checks the freestanding builds. `rustup` installs both, with
-`clippy` and `rustfmt`, from `rust-toolchain.toml`.
+`clippy` and `rustfmt`, from `rust-toolchain.toml`. The stack measurement for `aarch64` and
+`riscv64` also needs `qemu-user`.
 
 `script/requirements.txt` pins `cryptography` and the lint tools for the check, with hashes for
 Python 3.14 on x86_64 Linux. With another Python, install `cryptography` yourself.
@@ -127,6 +151,8 @@ Python 3.14 on x86_64 Linux. With another Python, install `cryptography` yoursel
 - The host library takes the pages of a terminal from the system and not from the caller's
   allocator, so the allocation tests cover pages only against the freestanding x86_64 library.
 - The heap is measured for x86_64 only. The figures for aarch64 and riscv64 are not known.
+- The stack is measured by painting, which does not see a word that a call skips below its deepest
+  write, so a figure can be a little low.
 - The pinned compiler is the x86_64 Linux one, so nothing builds elsewhere.
 - The riscv64 library has the medlow code model, so a program that links it must sit below 2 GiB.
 - A killed build leaves its `zig-global-*` directory beside the output.
