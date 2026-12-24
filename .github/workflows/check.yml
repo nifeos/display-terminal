@@ -96,6 +96,13 @@ jobs:
         run: |
           ZIG=$(echo "$PWD"/work/unpack/zig/*/zig) RUSTFLAGS="-C relocation-model=static" \
               cargo test --locked --target x86_64-unknown-linux-gnu
+      - name: Compare the heap with the measured figures
+        if: matrix.target == 'x86_64'
+        run: |
+          RUSTFLAGS="-C relocation-model=static" cargo run --release --locked \
+              -p heap_measurements --target x86_64-unknown-linux-gnu \
+              -- recordings > "$RUNNER_TEMP/results.md"
+          diff -u heap_measurements/results.md "$RUNNER_TEMP/results.md"
       - name: Lint the crate for the bare target
         if: matrix.target != 'host'
         run: |
