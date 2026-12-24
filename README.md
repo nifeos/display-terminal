@@ -103,7 +103,10 @@ script/build-library work/unpack work/lib/x86_64 --target x86_64 --mode ReleaseS
 LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" cargo run --release --locked -p heap_measurements --target x86_64-unknown-linux-gnu -- recordings > heap_measurements/results.md
 ```
 
-A pull request that changes a pin runs it and commits the new figures.
+A pull request that changes a pin runs it and commits the new figures. `fits 8 MiB` says whether the
+case runs under a heap of 8,388,608 bytes without a refusal. `processed` is `no` when the library
+did not process all the output, which can happen without a refusal, so the figures of that row are
+not those of the whole flood.
 
 ## What the scripts need
 

@@ -39,7 +39,7 @@ enum Work {
     Recordings(Vec<PathBuf>),
     Flood {
         grid: (u16, u16),
-        limit_bytes: Option<usize>,
+        maximum_scrollback_size_bytes: Option<usize>,
         flood: Flood,
     },
 }
@@ -63,8 +63,8 @@ fn refused_in_child() {
 }
 
 /// A heap for one case, leaked because `Allocator::new` takes it for `'static`.
-fn new_heap(arena_bytes: usize, at_refusal: fn()) -> &'static CountingHeap {
-    Box::leak(Box::new(CountingHeap::new(arena_bytes, at_refusal)))
+fn new_heap(arena_size_bytes: usize, at_refusal: fn()) -> &'static CountingHeap {
+    Box::leak(Box::new(CountingHeap::new(arena_size_bytes, at_refusal)))
 }
 
 fn library_error(error: Error) -> String {
@@ -109,13 +109,13 @@ fn run(case: &Case, heap: &'static CountingHeap) -> Result<(u64, bool), String> 
         }
         &Work::Flood {
             grid: (columns, rows),
-            limit_bytes,
+            maximum_scrollback_size_bytes,
             flood,
         } => {
             let mut terminal = Terminal::new(&allocator, columns, rows).map_err(library_error)?;
-            if let Some(limit_bytes) = limit_bytes {
+            if let Some(maximum_scrollback_size_bytes) = maximum_scrollback_size_bytes {
                 terminal
-                    .set_maximum_scrollback_size_bytes(limit_bytes)
+                    .set_maximum_scrollback_size_bytes(maximum_scrollback_size_bytes)
                     .map_err(library_error)?;
             }
             let mut buffer = vec![0; WRITE_BYTES];
@@ -128,7 +128,7 @@ fn run(case: &Case, heap: &'static CountingHeap) -> Result<(u64, bool), String> 
                 }
                 read_screen(&mut terminal)?;
                 if quarter == 2 {
-                    committed_at_half_bytes = heap.committed_bytes();
+                    committed_at_half_bytes = heap.committed_size_bytes();
                 }
             }
             processed = !terminal.processing_failed();
@@ -200,8 +200,9 @@ fn recording_cases(directory: &Path) -> Result<Vec<Case>, String> {
 fn flood_cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for (columns, rows) in GRIDS {
-        for limit_bytes in SCROLLBACK_LIMITS_BYTES {
-            let limit = limit_bytes.map_or("default".into(), |bytes| bytes.to_string());
+        for maximum_scrollback_size_bytes in SCROLLBACK_LIMITS_BYTES {
+            let limit =
+                maximum_scrollback_size_bytes.map_or("default".into(), |bytes| bytes.to_string());
             for (flood_name, flood) in FLOODS {
                 cases.push(Case {
                     name: format!(
@@ -210,7 +211,7 @@ fn flood_cases() -> Vec<Case> {
                     row: format!("{columns}x{rows} | {limit} | {flood_name}"),
                     work: Work::Flood {
                         grid: (columns, rows),
-                        limit_bytes,
+                        maximum_scrollback_size_bytes,
                         flood,
                     },
                 });
@@ -237,7 +238,7 @@ fn measure_creation() -> Result<(Vec<String>, Option<usize>), String> {
         refuse_unprocessed(&terminal).map_err(named)?;
         // The host library takes the pages of a terminal from the system, which leaves only small
         // blocks here.
-        if heap.peak_live_bytes.load(Relaxed) < 1 << 20 {
+        if heap.peak_live_size_bytes.load(Relaxed) < 1 << 20 {
             return Err(named(
                 "the library does not take its pages from the allocator".into(),
             ));
@@ -248,8 +249,8 @@ fn measure_creation() -> Result<(Vec<String>, Option<usize>), String> {
             .map_err(named)?;
         table.push(format!(
             "| {columns}x{rows} | {} | {} |",
-            heap.peak_live_bytes.load(Relaxed),
-            heap.committed_bytes()
+            heap.peak_live_size_bytes.load(Relaxed),
+            heap.committed_size_bytes()
         ));
     }
     Ok((table, default_limit_bytes))
@@ -280,9 +281,9 @@ fn measure(directory: &Path) -> Result<(), String> {
             "| {} | {} | {} | {} | {} | {} |",
             case.row,
             heap.allocations.load(Relaxed),
-            heap.largest_request_bytes.load(Relaxed),
-            heap.peak_live_bytes.load(Relaxed),
-            heap.committed_bytes(),
+            heap.largest_request_size_bytes.load(Relaxed),
+            heap.peak_live_size_bytes.load(Relaxed),
+            heap.committed_size_bytes(),
             yes_or_no(fits_child_arena(directory, &case)?)
         );
     }
@@ -300,10 +301,10 @@ fn measure(directory: &Path) -> Result<(), String> {
         println!(
             "| {} | {} | {} | {} | {} | {} | {} |",
             case.row,
-            heap.largest_request_bytes.load(Relaxed),
-            heap.peak_live_bytes.load(Relaxed),
+            heap.largest_request_size_bytes.load(Relaxed),
+            heap.peak_live_size_bytes.load(Relaxed),
             committed_at_half_bytes,
-            heap.committed_bytes(),
+            heap.committed_size_bytes(),
             yes_or_no(processed),
             yes_or_no(fits_child_arena(directory, &case)?)
         );
