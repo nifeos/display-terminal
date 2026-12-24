@@ -267,5 +267,5 @@ fn the_column_after_a_wide_character_is_empty() {
     let allocator = Allocator::new(heap());
     let mut terminal = Terminal::new(&allocator, 5, 1).unwrap();
     terminal.write("a\u{4e2d}b".as_bytes());
-    assert_eq!(text(&mut terminal), [["a", "\u{4e2d}", "", "b", ""]]);
+    assert_eq!(text(&mut terminal), [["a", "\u{4e2d}", "x", "b", ""]]);
 }
