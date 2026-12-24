@@ -41,7 +41,8 @@ component, whose `llvm-objdump` checks the freestanding builds.
 ## BUGS
 
 - The pinned compiler is the x86_64 Linux one, so nothing builds elsewhere.
-- The riscv64 library has the medlow code model.
+- The riscv64 library has the medlow code model, so a program that links it must sit below 2 GiB.
+- A killed build leaves its `zig-global-*` directory beside the output.
 - Under `--system` Zig crashes when its global cache holds an archive of an optional package that
   the library does not use, so every build gets a new cache.
 
