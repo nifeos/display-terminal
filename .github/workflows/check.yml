@@ -38,9 +38,10 @@ jobs:
       - name: Check the format of the scripts
         if: ${{ !cancelled() }}
         run: ruff format --check script/fetch script/build-library
+      # typos skips hidden directories, so without .github it would not read the workflow files.
       - name: Check the spelling
         if: ${{ !cancelled() }}
-        run: typos
+        run: typos . .github
 
   library:
     name: library (${{ matrix.target }})
@@ -80,23 +81,26 @@ jobs:
         run: |
           script/build-library work/unpack "$LIBGHOSTTY_VT_DIRECTORY" \
               --target ${{ matrix.target }} --mode ReleaseSafe --features render-state
+      # Without --locked, cargo rewrites a stale Cargo.lock in the runner and the check passes.
       - name: Lint the crates on the host
         if: matrix.target == 'host'
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test the crates on the host
         if: matrix.target == 'host'
-        run: ZIG=$(echo "$PWD"/work/unpack/zig/*/zig) cargo test
+        run: ZIG=$(echo "$PWD"/work/unpack/zig/*/zig) cargo test --locked
       - name: Grade the recordings
         if: matrix.target == 'host'
-        run: cargo run -p screen_grader -- recordings
+        run: cargo run --locked -p screen_grader -- recordings
       - name: Test the crate against the freestanding library on Linux
         if: matrix.target == 'x86_64'
         run: |
           ZIG=$(echo "$PWD"/work/unpack/zig/*/zig) RUSTFLAGS="-C relocation-model=static" \
-              cargo test --target x86_64-unknown-linux-gnu
+              cargo test --locked --target x86_64-unknown-linux-gnu
       - name: Lint the crate for the bare target
         if: matrix.target != 'host'
-        run: cargo clippy -p ghostty_terminal --target ${{ matrix.rust_target }} -- -D warnings
+        run: |
+          cargo clippy --locked -p ghostty_terminal --target ${{ matrix.rust_target }} \
+              -- -D warnings
       - name: Build the crate for the bare target
         if: matrix.target != 'host'
-        run: cargo build -p ghostty_terminal --target ${{ matrix.rust_target }}
+        run: cargo build --locked -p ghostty_terminal --target ${{ matrix.rust_target }}
