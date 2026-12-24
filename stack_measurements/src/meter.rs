@@ -19,7 +19,8 @@ static STACK: Stack = Stack(UnsafeCell::new([0; STACK_SIZE_WORDS]));
 /// Paints from the word `from` to the top.
 fn paint(from: usize) {
     for at in from..STACK_SIZE_WORDS {
-        // SAFETY: inside the array, and nothing is running on it.
+        // SAFETY: inside the array, and nothing is running on it: there is one thread, and `work`
+        // has returned or has not started.
         unsafe { STACK.0.get().cast::<u64>().add(at).write_volatile(PAINT) }
     }
 }
@@ -36,11 +37,14 @@ extern "C" fn call<F: FnOnce()>(data: *mut u8) {
     }
 }
 
-/// The bytes of stack that `work` used, with nothing subtracted.
+/// The bytes of stack that `work` used, with nothing subtracted. `work` must not call this,
+/// because both would use the one stack.
 pub fn measure_stack_size_bytes<F: FnOnce()>(work: F) -> usize {
     let mut work = Some(work);
     let base = STACK.0.get().cast::<u64>();
     // SAFETY: the top of the stack is aligned to 16, and `call::<F>` gets the pointer it expects.
+    // Nothing else is on this stack: there is one thread, and no `work` measures again.
+    // `call::<F>` does not unwind, because a panic ends the program.
     unsafe {
         on_stack(
             (&raw mut work).cast(),

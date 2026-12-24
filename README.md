@@ -127,6 +127,10 @@ For `aarch64` and `riscv64`, build the library and name the Rust target of each,
 `CARGO_TARGET_RISCV64IMAC_UNKNOWN_NONE_ELF_RUNNER=qemu-riscv64`, which run it under QEMU's user
 mode. A pull request that changes a pin or the Rust toolchain commits the new figures.
 
+`not processed` means that the library did not process all of the flood, so that figure is not one
+of the whole flood. Each figure holds the frames of the heap, `memory_region_heap`, which the
+library calls.
+
 ## What the scripts need
 
 x86_64 Linux, Python 3.12 or later with `cryptography`, and `rustc` with the `llvm-tools`
