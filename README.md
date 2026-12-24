@@ -11,19 +11,23 @@ libghostty-vt.
 | `pins.toml` | each archive's version, SHA-256 and publisher's key |
 | `script/fetch` | downloads, verifies and unpacks the pinned archives |
 | `script/build-library` | builds libghostty-vt for one target and variant |
-| `Cargo.toml`, `Cargo.lock` | the Rust workspace, two members |
+| `Cargo.toml`, `Cargo.lock` | the Rust workspace, three members |
 | `rust-toolchain.toml` | the pinned Rust toolchain, its bare targets and `llvm-tools` |
 | `ghostty_terminal/build.rs` | links the library under `LIBGHOSTTY_VT_DIRECTORY` |
 | `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
 | `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `Screen`, `Error`: the safe layer |
 | `ghostty_terminal/src/tests.rs` | the tests of the safe layer |
 | `recordings/` | recordings of terminal programs and the screens expected of them |
+| `heap_measurements/src/main.rs` | the cases of the heap measurement and its tables |
+| `heap_measurements/src/counting_heap.rs` | the heap under measurement, which counts |
+| `heap_measurements/src/flood.rs` | the generated floods |
+| `heap_measurements/results.md` | the measured figures, as the program printed them |
 | `screen_grader/src/recording.rs` | the recording format |
 | `screen_grader/src/reference.rs` | the manifest and the expected screens |
 | `screen_grader/src/main.rs` | the replay, the comparison, the known misses and the report |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
-| `.github/workflows/check.yml` | the checks that lint, build the library, test and grade |
+| `.github/workflows/check.yml` | the checks that lint, build the library, test, grade and compare the heap with the measured figures |
 | `script/requirements.txt` | the Python tools of the check, with the hashes of their wheels |
 | `ruff.toml`, `_typos.toml` | the lint settings |
 | `.gitignore` | the directories that builds write |
@@ -90,6 +94,20 @@ LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/host cargo run -p screen_grader -- recordi
 It exits 0 only when the screens that differ are exactly the ones in `KNOWN_MISSES`, each in exactly
 the rows listed there, with its reason.
 
+## How to measure the heap
+
+`heap_measurements` prints what the freestanding x86_64 library takes from its heap:
+
+```sh
+script/build-library work/unpack work/lib/x86_64 --target x86_64 --mode ReleaseSafe --features render-state
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" cargo run --release --locked -p heap_measurements --target x86_64-unknown-linux-gnu -- recordings > heap_measurements/results.md
+```
+
+A pull request that changes a pin runs it and commits the new figures. `fits 8 MiB` says whether the
+case runs under a heap of 8,388,608 bytes without a refusal. `processed` is `no` when the library
+did not process all the output, which can happen without a refusal, so the figures of that row are
+not those of the whole flood.
+
 ## What the scripts need
 
 x86_64 Linux, Python 3.12 or later with `cryptography`, and `rustc` with the `llvm-tools`
@@ -108,6 +126,7 @@ Python 3.14 on x86_64 Linux. With another Python, install `cryptography` yoursel
   ([nifeos/nife#5222](https://github.com/nifeos/nife/issues/5222)).
 - The host library takes the pages of a terminal from the system and not from the caller's
   allocator, so the allocation tests cover pages only against the freestanding x86_64 library.
+- The heap is measured for x86_64 only. The figures for aarch64 and riscv64 are not known.
 - The pinned compiler is the x86_64 Linux one, so nothing builds elsewhere.
 - The riscv64 library has the medlow code model, so a program that links it must sit below 2 GiB.
 - A killed build leaves its `zig-global-*` directory beside the output.

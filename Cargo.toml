@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["ghostty_terminal", "screen_grader"]
+members = ["ghostty_terminal", "heap_measurements", "screen_grader"]
 
 [workspace.package]
 version = "0.0.0"
