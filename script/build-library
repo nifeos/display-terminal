@@ -27,17 +27,21 @@ TARGETS = {
 }
 MODES = ["ReleaseFast", "ReleaseSmall", "ReleaseSafe"]
 FEATURES = {"all": [], "render-state": ["-Dvt-features=-all,+render-state"]}
-# The vector and floating-point registers, and the control registers, which trap too. Some
-# instructions name their control register only in the mnemonic. The disassembler writes those of
-# aarch64 in capitals.
+# The vector and floating-point registers, the vector masks and predicates, and the control
+# registers of all of these, which trap too. Some instructions that use one do not name it in their
+# operands, so the mnemonic is searched as well. The disassembler writes fpcr and fpsr of aarch64 in
+# capitals.
 REGISTERS = {
-    "aarch64": re.compile(r"\b([qvdshb]([0-9]|[12][0-9]|3[01])|(?i:fpcr|fpsr))\b"),
+    "aarch64": re.compile(
+        r"\b([qvdshbz]([0-9]|[12][0-9]|3[01])|p([0-9]|1[0-5])|ffr|(?i:fpcr|fpsr))\b"
+    ),
     "riscv64": re.compile(
         r"\b(f[tas]([0-9]|1[01])|f([0-9]|[12][0-9]|3[01])"
+        r"|v([0-9]|[12][0-9]|3[01])|vset\w+|vstart|vxsat|vxrm|vcsr|vl|vtype|vlenb"
         r"|fcsr|frm|fflags|(frcsr|fscsr|frrm|fsrm|frflags|fsflags)i?)\b"
     ),
     "x86_64": re.compile(
-        r"%([xyz]mm|mm[0-7]|st\b)|\b(v?(ldmxcsr|stmxcsr)|emms|xsave\w*|xrstor\w*)\b"
+        r"%([xyz]mm|mm[0-7]|k[0-7]|st\b)|\b(v?(ldmxcsr|stmxcsr)|emms|vzero\w+|xsave\w*|xrstor\w*)\b"
     ),
 }
 
