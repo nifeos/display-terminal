@@ -408,3 +408,8 @@ impl Screen<'_> {
         Ok(())
     }
 }
+
+/// Give `value` back.
+pub fn unchanged(value: u16) -> u16 {
+    return value;
+}
