@@ -115,6 +115,25 @@ fn verdict(known: &[KnownMiss], misses: &[(String, String)]) -> (Vec<String>, bo
     (lines, exact)
 }
 
+/// Refuses a recording that no session names, the first by name when there are several.
+fn refuse_unnamed(directory: &Path, sessions: &[Session]) -> Result<(), String> {
+    let failed = |error| format!("{}: {error}", directory.display());
+    let mut unnamed = Vec::new();
+    for entry in fs::read_dir(directory).map_err(failed)? {
+        let file = entry.map_err(failed)?.file_name();
+        let file = file.to_string_lossy();
+        if let Some(name) = file.strip_suffix(".rec")
+            && !sessions.iter().any(|session| session.name == name)
+        {
+            unnamed.push(file.into_owned());
+        }
+    }
+    match unnamed.into_iter().min() {
+        Some(file) => Err(format!("{file}: no row in the manifest")),
+        None => Ok(()),
+    }
+}
+
 /// Grades every session and prints the report.
 fn run(directory: &Path) -> Result<bool, String> {
     let path = directory.join("manifest.toml");
@@ -124,6 +143,7 @@ fn run(directory: &Path) -> Result<bool, String> {
     // Right and graded, for the census sessions and then the vttest sessions.
     let mut totals = [(0, 0); 2];
     let sessions = reference::sessions(&manifest)?;
+    refuse_unnamed(directory, &sessions)?;
     println!("| recording | right | graded | missed |\n|---|---|---|---|");
     for session in sessions {
         let screens = grade(directory, &session)?;

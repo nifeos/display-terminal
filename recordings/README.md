@@ -3,8 +3,9 @@
 A copy of `crates/video_terminal/recordings/` in nifeos/nife at
 [`10670e0fc4`](https://github.com/nifeos/nife/tree/10670e0fc4ad96daf477a1096fe89dba060d480a/crates/video_terminal/recordings).
 The recordings and screens are byte for byte the same. They are captured data, so no one edits them
-to tidy them. The rows of `manifest.toml` lack the `matches` keys, which count the matches of nife's
-engine, and its header comment is written for this repository.
+to tidy them: they show the prompt, user and host of the machine they were captured on, as nife's
+public copy does, and stay that way. The rows of `manifest.toml` lack the `matches` keys, which
+count the matches of nife's engine, and its header comment is written for this repository.
 
 One session is a recording, its expected screens and its row in `manifest.toml`, which says what
 ran, under which `TERM` and how many checkpoints it has. The three move together.
@@ -44,4 +45,5 @@ The recorder,
 [`xtask/src/vt_replay.rs`](https://github.com/nifeos/nife/blob/10670e0fc4ad96daf477a1096fe89dba060d480a/xtask/src/vt_replay.rs),
 and the program behind the `ncurses-test` session,
 [`ncurses_screen_test.c`](https://github.com/nifeos/nife/blob/10670e0fc4ad96daf477a1096fe89dba060d480a/crates/video_terminal/recordings/ncurses_screen_test.c),
-stay in nife.
+stay in nife. The generator of the expected screens was not kept, and generating a session's
+screens again loses its corrections.
