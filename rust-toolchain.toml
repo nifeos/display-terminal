@@ -1,0 +1,10 @@
+[toolchain]
+channel = "1.100.1"
+targets = [
+    "aarch64-unknown-none-softfloat",
+    "riscv64imac-unknown-none-elf",
+    "x86_64-unknown-none",
+]
+# `script/build-library` reads the freestanding archives with `llvm-objdump`. `clippy` and `rustfmt`
+# check the crate, and a minimal install does not bring them.
+components = ["clippy", "llvm-tools", "rustfmt"]

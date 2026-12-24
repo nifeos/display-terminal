@@ -11,6 +11,12 @@ libghostty-vt.
 | `pins.toml` | each archive's version, SHA-256 and publisher's key |
 | `script/fetch` | downloads, verifies and unpacks the pinned archives |
 | `script/build-library` | builds libghostty-vt for one target and variant |
+| `Cargo.toml`, `Cargo.lock` | the Rust workspace, one member |
+| `rust-toolchain.toml` | the pinned Rust toolchain, its bare targets and `llvm-tools` |
+| `ghostty_terminal/build.rs` | links the library under `LIBGHOSTTY_VT_DIR` |
+| `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
+| `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `RenderState`, `Error`: the safe layer |
+| `ghostty_terminal/src/tests.rs` | the tests of the safe layer |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
 | `ruff.toml`, `_typos.toml` | the lint settings |
@@ -33,10 +39,34 @@ The library lands in `work/lib/aarch64/lib/libghostty-vt.a`. For the three frees
 script counts the instructions on registers that the nife target lacks, writes the count to
 `registers.txt`, and exits 1 when it is not zero.
 
+## The crate
+
+`ghostty_terminal` is a `no_std` crate over the calls of libghostty-vt that a terminal program needs
+to take bytes and read back the screen. `LIBGHOSTTY_VT_DIR` is the absolute path of a prefix that
+`script/build-library` wrote. To build the library for the host and test the crate, after the fetch:
+
+```sh
+script/build-library work/unpack work/lib/host --target host --mode ReleaseSafe --features render-state
+LIBGHOSTTY_VT_DIR=$PWD/work/lib/host ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test
+```
+
+The test of the declarations compiles a C file with `ZIG`.
+
+For a bare target, build the library for it and name the matching Rust target:
+
+```sh
+script/build-library work/unpack work/lib/aarch64 --target aarch64 --mode ReleaseSafe --features render-state
+LIBGHOSTTY_VT_DIR=$PWD/work/lib/aarch64 cargo build --target aarch64-unknown-none-softfloat
+```
+
+The Rust targets for `riscv64` and `x86_64` are `riscv64imac-unknown-none-elf` and
+`x86_64-unknown-none`.
+
 ## What the scripts need
 
 x86_64 Linux, Python 3.12 or later with `cryptography`, and `rustc` with the `llvm-tools`
-component, whose `llvm-objdump` checks the freestanding builds.
+component, whose `llvm-objdump` checks the freestanding builds. `rustup` installs both, with
+`clippy` and `rustfmt`, from `rust-toolchain.toml`.
 
 ## BUGS
 
