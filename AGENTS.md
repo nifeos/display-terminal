@@ -1,0 +1,19 @@
+# Working on display-terminal
+
+display-terminal is nife's display terminal: a terminal drawn on a screen, full screen or in a
+window, built on libghostty-vt. For commits, naming and decisions, nife's skills under
+[`notes/skills/`](https://github.com/nifeos/nife/tree/main/notes/skills) apply here too.
+
+## This repository's rules
+
+- **nife's build never needs Zig.** Zig runs only in this repository. What nife takes is a built
+  program, as it takes any package.
+- **A grade that misses names its reason.** An unexplained miss fails.
+- **New names are provisional.**
+- **Machine-local facts stay out.** Nothing true only of one person's machines goes in this public
+  repository.
+- **No contractions** in any text.
+
+Commits end with a `Co-Authored-By:` trailer naming the model.
+
+Name of this file: provisional, after nife's `AGENTS.md`.

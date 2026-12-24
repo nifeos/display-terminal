@@ -1,0 +1,12 @@
+# Spell checking for the tree, after nifeos/basalt's _typos.toml.
+
+[default]
+# A hex digest prefix is not a word (nife's _typos.toml has the reasoning).
+extend-ignore-re = ["\\b[0-9a-f]{12,}\\b"]
+
+[default.extend-words]
+# Eduard Suess's name for the Earth's nickel-iron core, and the kernel's name. `typos` reads it as
+# a misspelling of "knife".
+nife = "nife"
+Nife = "Nife"
+NIFE = "NIFE"
