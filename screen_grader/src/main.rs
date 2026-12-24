@@ -12,15 +12,30 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-/// A screen that differs from the expected one: recording, checkpoint or vttest screen, reason.
-type KnownMiss = (&'static str, &'static str, &'static str);
+/// The rows of a screen that differ from the expected one: each row number from 0 and the text that
+/// the library gave. A screen that matches has none.
+type Rows = Vec<(usize, String)>;
 
-const KNOWN_MISSES: &[KnownMiss] = &[(
-    "less",
-    "0",
-    "less writes 80 characters, then erases to the end of the line while the wrap is pending; \
-     the library erases column 80, as xterm does, and the engine that made the reference keeps it",
-)];
+/// A screen that is known to differ from the expected one, in exactly these rows.
+struct KnownMiss {
+    recording: &'static str,
+    /// The checkpoint, or the number of the vttest screen.
+    checkpoint: &'static str,
+    rows: &'static [(usize, &'static str)],
+    reason: &'static str,
+}
+
+const KNOWN_MISSES: &[KnownMiss] = &[KnownMiss {
+    recording: "less",
+    checkpoint: "0",
+    rows: &[(
+        23,
+        "/folders/k8/vfxgc_cs5l52g36064xt6n8r0000gn/T/vt-replay-record-56321/vt_sample.r",
+    )],
+    reason: "less writes 80 characters, then erases to the end of the line while the wrap is \
+             pending; the library erases column 80, as xterm does, and the engine that made the \
+             reference keeps it",
+}];
 
 /// The rows of the screen at every checkpoint of a recording.
 fn replay(recording: &[u8]) -> Result<Vec<Vec<String>>, String> {
@@ -56,8 +71,16 @@ fn replay(recording: &[u8]) -> Result<Vec<Vec<String>>, String> {
     Ok(screens)
 }
 
-/// The labels of the graded screens of one session, each with whether it matches.
-fn grade(directory: &Path, session: &Session) -> Result<Vec<(String, bool)>, String> {
+/// Compares two screens row by row. A row that only one of them has differs.
+fn differing_rows(got: &[String], want: &[String]) -> Rows {
+    (0..got.len().max(want.len()))
+        .filter(|&row| got.get(row) != want.get(row))
+        .map(|row| (row, got.get(row).map_or("(no such row)", |r| r).to_string()))
+        .collect()
+}
+
+/// The labels of the graded screens of one session, each with its differing rows.
+fn grade(directory: &Path, session: &Session) -> Result<Vec<(String, Rows)>, String> {
     let name = &session.name;
     let read = |file: String| {
         let path = directory.join(file);
@@ -87,25 +110,31 @@ fn grade(directory: &Path, session: &Session) -> Result<Vec<(String, bool)>, Str
     Ok(graded
         .into_iter()
         .zip(want)
-        .map(|((i, label), want)| (label, got[i] == want))
+        .map(|((i, label), want)| (label, differing_rows(&got[i], &want)))
         .collect())
 }
 
 /// The lines about the screens that differ, and whether they are exactly the known ones.
-fn verdict(known: &[KnownMiss], misses: &[(String, String)]) -> (Vec<String>, bool) {
+fn verdict(known: &[KnownMiss], misses: &[(String, String, Rows)]) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
     let mut exact = true;
-    for (name, label) in misses {
-        match known.iter().find(|k| k.0 == name && k.1 == label) {
-            Some((.., reason)) => lines.push(format!("known miss: {name} {label}: {reason}")),
+    for (name, label, rows) in misses {
+        let got = || rows.iter().map(|(row, text)| (*row, text.as_str()));
+        let found = known.iter().find(|k| {
+            k.recording == name && k.checkpoint == label && k.rows.iter().copied().eq(got())
+        });
+        match found {
+            Some(k) => lines.push(format!("known miss: {name} {label}: {}", k.reason)),
             None => {
                 lines.push(format!("UNEXPECTED miss: {name} {label}"));
+                lines.extend(got().map(|(row, text)| format!("  row {row}: {text:?}")));
                 exact = false;
             }
         }
     }
-    for &(name, label, _) in known {
-        if !misses.iter().any(|(n, l)| n == name && l == label) {
+    for k in known {
+        let (name, label) = (k.recording, k.checkpoint);
+        if !misses.iter().any(|(n, l, _)| n == name && l == label) {
             lines.push(format!(
                 "UNEXPECTED match: {name} {label} is listed as a miss"
             ));
@@ -115,20 +144,31 @@ fn verdict(known: &[KnownMiss], misses: &[(String, String)]) -> (Vec<String>, bo
     (lines, exact)
 }
 
-/// Refuses a recording that no session names, the first by name when there are several.
+/// The first recording by name, among these files, that no session names.
+fn first_unnamed(files: impl IntoIterator<Item = String>, sessions: &[Session]) -> Option<String> {
+    files
+        .into_iter()
+        .filter(|file| {
+            file.strip_suffix(".rec")
+                .is_some_and(|name| !sessions.iter().any(|session| session.name == name))
+        })
+        .min()
+}
+
+/// Refuses a recording in the directory that no session names.
 fn refuse_unnamed(directory: &Path, sessions: &[Session]) -> Result<(), String> {
     let failed = |error| format!("{}: {error}", directory.display());
-    let mut unnamed = Vec::new();
+    let mut files = Vec::new();
     for entry in fs::read_dir(directory).map_err(failed)? {
-        let file = entry.map_err(failed)?.file_name();
-        let file = file.to_string_lossy();
-        if let Some(name) = file.strip_suffix(".rec")
-            && !sessions.iter().any(|session| session.name == name)
-        {
-            unnamed.push(file.into_owned());
-        }
+        files.push(
+            entry
+                .map_err(failed)?
+                .file_name()
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
-    match unnamed.into_iter().min() {
+    match first_unnamed(files, sessions) {
         Some(file) => Err(format!("{file}: no row in the manifest")),
         None => Ok(()),
     }
@@ -148,16 +188,21 @@ fn run(directory: &Path) -> Result<bool, String> {
     for session in sessions {
         let screens = grade(directory, &session)?;
         let graded = screens.len();
-        let missed: Vec<String> = screens
+        let missed: Vec<_> = screens
             .into_iter()
-            .filter_map(|(label, matches)| (!matches).then_some(label))
+            .filter(|(_, rows)| !rows.is_empty())
             .collect();
         let right = graded - missed.len();
         let name = session.name;
-        println!("| {name} | {right} | {graded} | {} |", missed.join(", "));
+        let labels: Vec<&str> = missed.iter().map(|(label, _)| label.as_str()).collect();
+        println!("| {name} | {right} | {graded} | {} |", labels.join(", "));
         let total = &mut totals[usize::from(session.vttest)];
         *total = (total.0 + right, total.1 + graded);
-        misses.extend(missed.into_iter().map(|label| (name.clone(), label)));
+        misses.extend(
+            missed
+                .into_iter()
+                .map(|(label, rows)| (name.clone(), label, rows)),
+        );
     }
     println!("\ncensus {} of {}", totals[0].0, totals[0].1);
     println!("vttest {} of {}", totals[1].0, totals[1].1);
@@ -190,14 +235,47 @@ mod tests {
 
     #[test]
     fn passes_only_with_exactly_the_known_misses() {
-        let known: &[KnownMiss] = &[("a", "0", "why")];
-        let miss = |name: &str| (name.to_string(), "0".to_string());
-        assert!(verdict(known, &[miss("a")]).1);
-        let (lines, exact) = verdict(known, &[miss("a"), miss("b")]);
+        let known = &[KnownMiss {
+            recording: "a",
+            checkpoint: "0",
+            rows: &[(1, "x")],
+            reason: "why",
+        }];
+        let miss = |name: &str, row, text: &str| {
+            (
+                name.to_string(),
+                "0".to_string(),
+                vec![(row, text.to_string())],
+            )
+        };
+        assert!(verdict(known, &[miss("a", 1, "x")]).1);
+        for other in [miss("a", 2, "x"), miss("a", 1, "y")] {
+            assert!(!verdict(known, &[other]).1);
+        }
+        let (lines, exact) = verdict(known, &[miss("a", 1, "x"), miss("b", 1, "x")]);
         assert!(!exact);
-        assert_eq!(lines[1], "UNEXPECTED miss: b 0");
+        assert_eq!(lines[1..], ["UNEXPECTED miss: b 0", "  row 1: \"x\""]);
         let (lines, exact) = verdict(known, &[]);
         assert!(!exact);
         assert_eq!(lines, ["UNEXPECTED match: a 0 is listed as a miss"]);
+    }
+
+    #[test]
+    fn a_row_that_only_one_screen_has_differs() {
+        let one = ["a".to_string()];
+        let two = ["a".to_string(), String::new()];
+        assert_eq!(differing_rows(&two, &two), []);
+        assert_eq!(differing_rows(&two, &one), [(1, String::new())]);
+        assert_eq!(differing_rows(&one, &two), [(1, "(no such row)".into())]);
+    }
+
+    #[test]
+    fn finds_a_recording_without_a_row() {
+        let sessions = reference::sessions("[sessions.a]\nkind = \"census\"\n").unwrap();
+        let files = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let named = files(&["a.rec", "a.expected.txt", "manifest.toml"]);
+        assert_eq!(first_unnamed(named, &sessions), None);
+        let unnamed = files(&["c.rec", "a.rec", "b.rec"]);
+        assert_eq!(first_unnamed(unnamed, &sessions), Some("b.rec".into()));
     }
 }
