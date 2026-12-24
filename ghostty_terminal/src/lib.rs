@@ -137,6 +137,8 @@ pub struct Terminal<'a> {
     copy: Option<RenderState<'a>>,
     library: Owned<'a>,
     allocator: &'a Allocator,
+    /// The error of a failed resize, after which the terminal can only be dropped.
+    failed: Option<Error>,
 }
 
 impl<'a> Terminal<'a> {
@@ -153,28 +155,52 @@ impl<'a> Terminal<'a> {
             copy: None,
             library,
             allocator,
+            failed: None,
         })
     }
 
-    /// Takes output of a program. Never fails; see [`Terminal::processing_failed`].
+    /// The error of the failed resize, if there was one.
+    fn usable(&self) -> Result<(), Error> {
+        self.failed.map_or(Ok(()), Err)
+    }
+
+    /// Takes output of a program. Never fails; see [`Terminal::processing_failed`]. Does nothing
+    /// after a failed resize.
     pub fn write(&mut self, bytes: &[u8]) {
+        if self.failed.is_some() {
+            return;
+        }
         // SAFETY: the handle is live and `bytes` is readable for its length.
         unsafe { ffi::ghostty_terminal_vt_write(self.library.handle, bytes.as_ptr(), bytes.len()) }
     }
 
     /// Changes the size to `columns` by `rows` cells, neither of them zero.
+    ///
+    /// A zero size is refused and changes nothing. After any other error the terminal can then
+    /// only be dropped: this, [`Terminal::screen`] and
+    /// [`Terminal::set_maximum_scrollback_size_bytes`] give that error from then on.
     pub fn resize(&mut self, columns: u16, rows: u16) -> Result<(), Error> {
+        self.usable()?;
+        if columns == 0 || rows == 0 {
+            return Err(Error::Other(ffi::INVALID_VALUE));
+        }
         let (width, height) = CELL_SIZE_PIXELS;
-        // SAFETY: the handle is live; the library rejects a zero size.
-        check(unsafe {
+        // SAFETY: the handle is live, and the size is not zero.
+        let result = check(unsafe {
             ffi::ghostty_terminal_resize(self.library.handle, columns, rows, width, height)
-        })
+        });
+        if let Err(error) = result {
+            self.failed = Some(error);
+            self.copy = None;
+        }
+        result
     }
 
     /// Limits the scrollback to about `maximum` bytes. This is an estimate: the library prunes
     /// whole pages, of about 400 KB each, so the default of 10,000 bytes is rounded up to one page.
     /// Zero disables the scrollback, and `usize::MAX` removes the limit.
     pub fn set_maximum_scrollback_size_bytes(&mut self, maximum: usize) -> Result<(), Error> {
+        self.usable()?;
         let value = core::ptr::from_ref(&maximum).cast();
         // SAFETY: `terminal.h`: this option reads one `size_t`.
         check(unsafe {
@@ -202,8 +228,11 @@ impl<'a> Terminal<'a> {
         }
     }
 
-    /// Whether any write so far failed to take effect in full.
+    /// Whether any write so far failed to take effect in full. `true` after a failed resize.
     pub fn processing_failed(&self) -> bool {
+        if self.failed.is_some() {
+            return true;
+        }
         let mut failed = false;
         // SAFETY: this datum is a `bool`.
         let result = unsafe { self.get(ffi::DATA_VT_PROCESSING_ERROR, &mut failed) };
@@ -217,6 +246,7 @@ impl<'a> Terminal<'a> {
     /// could show an old screen without an error. After an error the copy is dropped, and the next
     /// call makes a new one, which copies every row.
     pub fn screen(&mut self) -> Result<Screen<'_>, Error> {
+        self.usable()?;
         let copy = match self.copy.take() {
             Some(copy) => copy,
             None => RenderState::new(self.allocator)?,

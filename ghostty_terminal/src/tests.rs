@@ -168,6 +168,35 @@ fn every_allocation_is_freed() {
 }
 
 #[test]
+fn a_failed_resize_leaves_only_the_drop() {
+    let heap = heap();
+    let allocator = Allocator::new(heap);
+    {
+        let mut terminal = Terminal::new(&allocator, 80, 24).unwrap();
+        for _ in 0..100 {
+            terminal.write("e\u{301} and a line\r\n".as_bytes());
+        }
+        assert_eq!(text(&mut terminal).len(), 24);
+        let refused = Error::OutOfMemory;
+
+        heap.refuse.store(true, Relaxed);
+        assert_eq!(terminal.resize(60, 24), Err(refused));
+        heap.refuse.store(false, Relaxed);
+
+        assert_eq!(terminal.resize(80, 24), Err(refused));
+        assert_eq!(terminal.resize(0, 1), Err(refused));
+        assert_eq!(terminal.screen().err(), Some(refused));
+        assert_eq!(
+            terminal.set_maximum_scrollback_size_bytes(1 << 20),
+            Err(refused)
+        );
+        terminal.write(b"more\r\n");
+        assert!(terminal.processing_failed());
+    }
+    assert_eq!(heap.live.load(Relaxed), 0);
+}
+
+#[test]
 fn the_column_after_a_wide_character_is_empty() {
     let allocator = Allocator::new(heap());
     let mut terminal = Terminal::new(&allocator, 5, 1).unwrap();
