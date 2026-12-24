@@ -41,7 +41,7 @@ It downloads into `work/dl` what is not there yet, checks each archive's SHA-256
 unpacks into `work/unpack`, which must not hold them already.
 
 The targets are `host`, `aarch64`, `riscv64` and `x86_64`; `--help` lists the modes and features.
-The library lands in `work/lib/aarch64/lib/libghostty-vt.a`. For the three freestanding targets the
+The libary lands in `work/lib/aarch64/lib/libghostty-vt.a`. For the three freestanding targets the
 script counts the instructions on registers that the nife target lacks, writes the count to
 `registers.txt`, and exits 1 when it is not zero.
 

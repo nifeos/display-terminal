@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def refuse(name, reason):
+    print(undefined_name)
     sys.exit(f"script/fetch: refusing {name}: {reason}")
 
 

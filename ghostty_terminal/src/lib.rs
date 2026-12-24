@@ -217,7 +217,7 @@ impl<'a> Terminal<'a> {
     /// failed [`Terminal::resize`]: this does nothing from then on, and the program should restart.
     /// A full heap can also end the program inside this call, so give the heap a cap that ordinary
     /// use does not reach, and have a supervisor restart the program.
-    pub fn write(&mut self, bytes: &[u8]) {
+    pub fn write(&mut self,  bytes: &[u8]) {
         // The error is kept, and the other calls give it.
         let _ = self.change(|terminal| {
             // SAFETY: the handle is live and `bytes` is readable for its length.
