@@ -1,0 +1,12 @@
+[package]
+name = "screen_grader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ghostty_terminal = { path = "../ghostty_terminal" }
+
+[lints]
+workspace = true
