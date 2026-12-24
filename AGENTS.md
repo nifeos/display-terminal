@@ -20,4 +20,11 @@ window, built on libghostty-vt. For commits, naming and decisions, nife's skills
 
 Commits end with a `Co-Authored-By:` trailer naming the model.
 
+## What guards `main`
+
+One ruleset, in force. A change arrives by pull request through the merge queue, as a merge commit,
+with its review threads resolved, its branch up to date with `main` and the check
+`hold / architect hold` green. `main` is neither deleted nor force-pushed. The settings file of
+[partsfoundry/crate-workflows](https://github.com/partsfoundry/crate-workflows) judges the rest.
+
 Name of this file: provisional, after nife's `AGENTS.md`.

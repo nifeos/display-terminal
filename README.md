@@ -12,6 +12,7 @@ libghostty-vt.
 | `script/fetch` | downloads, verifies and unpacks the pinned archives |
 | `script/build-library` | builds libghostty-vt for one target and variant |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
+| `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
 | `ruff.toml`, `_typos.toml` | the lint settings |
 | `.gitignore` | the directories that builds write |
 | `LICENSE-APACHE`, `LICENSE-MIT` | the license texts |
