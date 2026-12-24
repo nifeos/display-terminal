@@ -188,8 +188,9 @@ fn busy<'a>(allocator: &'a Allocator) -> Terminal<'a> {
     terminal
 }
 
-/// Checks every call on a terminal that refused memory has ended, and drops it.
-fn only_the_drop_is_left(mut terminal: Terminal<'_>) {
+/// Checks every call on a terminal that refused memory has ended, and drops it, which leaves the
+/// memory of the library's terminal taken.
+fn only_the_drop_is_left(heap: &Counting, mut terminal: Terminal<'_>) {
     let refused = Error::OutOfMemory;
     assert_eq!(terminal.resize(80, 24), Err(refused));
     assert_eq!(terminal.resize(0, 1), Err(refused));
@@ -201,6 +202,8 @@ fn only_the_drop_is_left(mut terminal: Terminal<'_>) {
     assert_eq!(terminal.maximum_scrollback_size_bytes(), Err(refused));
     terminal.write(b"more\r\n");
     assert!(terminal.processing_failed());
+    drop(terminal);
+    assert_ne!(heap.live.load(Relaxed), 0);
 }
 
 #[test]
@@ -221,7 +224,7 @@ fn a_refused_resize_leaves_only_the_drop() {
                 break;
             }
             assert_eq!(result, Err(Error::OutOfMemory), "allocation {nth}");
-            only_the_drop_is_left(terminal);
+            only_the_drop_is_left(heap, terminal);
         }
     }
 }
@@ -235,7 +238,7 @@ fn a_refused_write_leaves_only_the_drop() {
     // A write that takes memory: a switch to the alternate screen.
     terminal.write(b"\x1b[?1049h");
     heap.refuse.store(false, Relaxed);
-    only_the_drop_is_left(terminal);
+    only_the_drop_is_left(heap, terminal);
 }
 
 #[test]

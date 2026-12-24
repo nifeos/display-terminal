@@ -185,8 +185,8 @@ GhosttyResult ghostty_render_state_row_cells_get(GhosttyRenderStateRowCells cell
         let source = out.join("ghostty_terminal_layout.c");
         fs::write(&source, c).unwrap();
         let zig = env::var("ZIG").expect("set ZIG to the zig that script/fetch unpacked");
-        let prefix = env::var("LIBGHOSTTY_VT_DIR")
-            .expect("set LIBGHOSTTY_VT_DIR to a prefix written by script/build-library");
+        let prefix = env::var("LIBGHOSTTY_VT_DIRECTORY")
+            .expect("set LIBGHOSTTY_VT_DIRECTORY to a prefix written by script/build-library");
         let cache = out.join("zig-cache");
         // `zig cc -fsyntax-only` fails on any file, so this compiles to an object.
         let output = Command::new(zig)

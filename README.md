@@ -13,7 +13,7 @@ libghostty-vt.
 | `script/build-library` | builds libghostty-vt for one target and variant |
 | `Cargo.toml`, `Cargo.lock` | the Rust workspace, one member |
 | `rust-toolchain.toml` | the pinned Rust toolchain, its bare targets and `llvm-tools` |
-| `ghostty_terminal/build.rs` | links the library under `LIBGHOSTTY_VT_DIR` |
+| `ghostty_terminal/build.rs` | links the library under `LIBGHOSTTY_VT_DIRECTORY` |
 | `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
 | `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `Screen`, `Error`: the safe layer |
 | `ghostty_terminal/src/tests.rs` | the tests of the safe layer |
@@ -42,12 +42,13 @@ script counts the instructions on registers that the nife target lacks, writes t
 ## The crate
 
 `ghostty_terminal` is a `no_std` crate over the calls of libghostty-vt that a terminal program needs
-to take bytes and read back the screen. `LIBGHOSTTY_VT_DIR` is the absolute path of a prefix that
-`script/build-library` wrote. To build the library for the host and test the crate, after the fetch:
+to take bytes and read back the screen. `LIBGHOSTTY_VT_DIRECTORY` is the absolute path of a prefix
+that `script/build-library` wrote. To build the library for the host and test the crate, after the
+fetch:
 
 ```sh
 script/build-library work/unpack work/lib/host --target host --mode ReleaseSafe --features render-state
-LIBGHOSTTY_VT_DIR=$PWD/work/lib/host ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/host ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test
 ```
 
 The test of the declarations compiles a C file with `ZIG`.
@@ -57,14 +58,14 @@ tests run against it on x86_64 Linux:
 
 ```sh
 script/build-library work/unpack work/lib/x86_64 --target x86_64 --mode ReleaseSafe --features render-state
-LIBGHOSTTY_VT_DIR=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test --target x86_64-unknown-linux-gnu
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/x86_64 RUSTFLAGS="-C relocation-model=static" ZIG=$(echo $PWD/work/unpack/zig/*/zig) cargo test --target x86_64-unknown-linux-gnu
 ```
 
 For a bare target, build the library for it and name the matching Rust target:
 
 ```sh
 script/build-library work/unpack work/lib/aarch64 --target aarch64 --mode ReleaseSafe --features render-state
-LIBGHOSTTY_VT_DIR=$PWD/work/lib/aarch64 cargo build --target aarch64-unknown-none-softfloat
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/aarch64 cargo build --target aarch64-unknown-none-softfloat
 ```
 
 The Rust targets for `riscv64` and `x86_64` are `riscv64imac-unknown-none-elf` and
