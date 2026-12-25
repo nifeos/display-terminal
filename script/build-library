@@ -101,10 +101,10 @@ def main():
     unpack = arguments.unpack_dir.resolve()
     out = arguments.out_dir.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
+    source = only_directory(unpack / "libghostty_vt")
     # Under --system Zig crashes when its global cache holds an archive of an optional package that
     # the library does not use, so every build gets a new cache.
     cache = tempfile.mkdtemp(prefix="zig-global-", dir=out.parent)
-    source = only_directory(unpack / "libghostty_vt")
     source_copy = None
     try:
         if arguments.target in ("x86_64", "aarch64"):
