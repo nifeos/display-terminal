@@ -24,7 +24,8 @@ Commits end with a `Co-Authored-By:` trailer naming the model.
 
 One ruleset, in force. A change arrives by pull request through the merge queue, as a merge commit,
 with its review threads resolved, its branch up to date with `main` and the check
-`hold / architect hold` green. The checks of `check.yml` become required beside it once #4 closes.
+`hold / architect hold` green. The checks `lint` and `library`, one for each target, are required
+beside it.
 `main` is neither deleted nor force-pushed. The settings file of
 [partsfoundry/crate-workflows](https://github.com/partsfoundry/crate-workflows) judges the rest.
 
