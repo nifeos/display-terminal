@@ -51,6 +51,22 @@ def only_directory(path):
     return child
 
 
+def turn_off_red_zone(copy):
+    """Turn the red zone off in the C ABI module of a copy of the libghostty-vt source."""
+    build_file = copy / "src" / "build" / "GhosttyZig.zig"
+    lines = build_file.read_text().splitlines(keepends=True)
+    anchor = "    vt_c.strip = cfg.strip_lib_vt;"
+    found = [index for index, line in enumerate(lines) if line.rstrip("\n") == anchor]
+    if len(found) != 1:
+        print(
+            f"error: expected the line {anchor!r} once in {build_file}, found {len(found)}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    lines.insert(found[0] + 1, "    vt_c.red_zone = false;\n")
+    build_file.write_text("".join(lines))
+
+
 def forbidden_instructions(archive, target):
     """Instructions per function that touch a register the nife target does not have."""
     sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
@@ -85,10 +101,19 @@ def main():
     unpack = arguments.unpack_dir.resolve()
     out = arguments.out_dir.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
+    source = only_directory(unpack / "libghostty_vt")
     # Under --system Zig crashes when its global cache holds an archive of an optional package that
     # the library does not use, so every build gets a new cache.
     cache = tempfile.mkdtemp(prefix="zig-global-", dir=out.parent)
+    source_copy = None
     try:
+        if arguments.target in ("x86_64", "aarch64"):
+            source_copy = pathlib.Path(
+                tempfile.mkdtemp(prefix="libghostty-vt-source-", dir=out.parent)
+            )
+            shutil.copytree(source, source_copy, symlinks=True, dirs_exist_ok=True)
+            turn_off_red_zone(source_copy)
+            source = source_copy
         command = [only_directory(unpack / "zig") / "zig", "build"]
         command += ["--prefix", out, "--cache-dir", f"{out}.cache"]
         command += ["--system", only_directory(unpack / "libghostty_vt_deps")]
@@ -96,12 +121,14 @@ def main():
         command += TARGETS[arguments.target] + FEATURES[arguments.features]
         subprocess.run(
             command,
-            cwd=only_directory(unpack / "libghostty_vt"),
+            cwd=source,
             env=os.environ | {"ZIG_GLOBAL_CACHE_DIR": cache},
             check=True,
         )
     finally:
         shutil.rmtree(cache)
+        if source_copy is not None:
+            shutil.rmtree(source_copy)
     archive = out / "lib" / "libghostty-vt.a"
     print(f"built {archive.stat().st_size} bytes")
     if arguments.target in REGISTERS:

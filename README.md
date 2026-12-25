@@ -49,9 +49,11 @@ It downloads into `work/dl` what is not there yet, checks each archive's SHA-256
 unpacks into `work/unpack`, which must not hold them already.
 
 The targets are `host`, `aarch64`, `riscv64` and `x86_64`; `--help` lists the modes and features.
-The library lands in `work/lib/aarch64/lib/libghostty-vt.a`. For the three freestanding targets the
-script counts the instructions on registers that the nife target lacks, writes the count to
-`registers.txt`, and exits 1 when it is not zero.
+The library lands in `work/lib/aarch64/lib/libghostty-vt.a`. The `x86_64` and `aarch64` libraries are
+built with the red zone off, from a copy of the unpacked source with the line
+`vt_c.red_zone = false;` added to its `src/build/GhosttyZig.zig`; the unpacked source is not
+changed. For the three freestanding targets the script counts the instructions on registers that
+the nife target lacks, writes the count to `registers.txt`, and exits 1 when it is not zero.
 
 ## The crate
 
@@ -155,7 +157,8 @@ Python 3.14 on x86_64 Linux. With another Python, install `cryptography` yoursel
   write, so a figure can be a little low.
 - The pinned compiler is the x86_64 Linux one, so nothing builds elsewhere.
 - The riscv64 library has the medlow code model, so a program that links it must sit below 2 GiB.
-- A killed build leaves its `zig-global-*` directory beside the output.
+- A killed build leaves its `zig-global-*` and `libghostty-vt-source-*` directories beside the
+  output.
 - Under `--system` Zig crashes when its global cache holds an archive of an optional package that
   the library does not use, so every build gets a new cache.
 
