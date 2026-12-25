@@ -31,7 +31,7 @@ pub enum Error {
 fn check(result: c_int) -> Result<(), Error> {
     match result {
         ffi::SUCCESS => Ok(()),
-        ffi::OUT_OF_MEMORY => Err(Error::OutOfMemory),
+        ffi::OUT_OF_MEMORY => Err(Error::Other(ffi::OUT_OF_MEMORY)),
         other => Err(Error::Other(other)),
     }
 }
