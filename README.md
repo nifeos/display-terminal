@@ -9,6 +9,7 @@ libghostty-vt.
 |---|---|
 | `AGENTS.md` | the rules of the repository; `CLAUDE.md` links to it |
 | `pins.toml` | each archive's version, SHA-256 and publisher's key |
+| `.kani-version` | the Kani version that proves the safe layer's conversions |
 | `script/fetch` | downloads, verifies and unpacks the pinned archives |
 | `script/build-library` | builds libghostty-vt for one target and variant |
 | `Cargo.toml`, `Cargo.lock` | the Rust workspace, four members |
@@ -17,6 +18,7 @@ libghostty-vt.
 | `ghostty_terminal/src/ffi.rs` | the declarations, and the test of them against the headers |
 | `ghostty_terminal/src/lib.rs` | `Allocator`, `Terminal`, `Screen`, `Error`: the safe layer |
 | `ghostty_terminal/src/tests.rs` | the tests of the safe layer |
+| `ghostty_terminal/src/verification.rs` | the Kani proof of `check` and `layout` |
 | `recordings/` | recordings of terminal programs and the screens expected of them |
 | `heap_measurements/src/main.rs` | the cases of the heap measurement and its tables |
 | `heap_measurements/src/counting_heap.rs` | the heap under measurement, which counts |
@@ -31,7 +33,7 @@ libghostty-vt.
 | `screen_grader/src/main.rs` | the replay, the comparison, the known misses and the report |
 | `THIRD-PARTY-NOTICES.md` | the third-party code and data, and their license texts |
 | `.github/workflows/hold.yml` | the check that holds a pull request for an architect |
-| `.github/workflows/check.yml` | the checks that lint, build the library, test, grade and compare the heap and the stack with the measured figures |
+| `.github/workflows/check.yml` | the checks that lint, build the library, test, grade, prove the safe layer's conversions, and compare the heap and the stack with the measured figures |
 | `script/requirements.txt` | the Python tools of the check, with the hashes of their wheels |
 | `ruff.toml`, `_typos.toml` | the lint settings |
 | `.gitignore` | the directories that builds write |
@@ -85,6 +87,24 @@ LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/aarch64 cargo build -p ghostty_terminal --
 
 The Rust targets for `riscv64` and `x86_64` are `riscv64imac-unknown-none-elf` and
 `x86_64-unknown-none`.
+
+## How to prove
+
+The Kani proof covers the two pure conversions of library values in `ghostty_terminal/src/lib.rs`:
+`check`, which maps every `GhosttyResult` code to `Error`, and `layout`, which maps the library
+allocator's length and base-2 logarithm of alignment to a Rust `Layout`. The pinned library is
+outside what Kani reads, and its FFI calls, the allocator callbacks, the screen walk and the rest
+of the safe layer are not proved.
+
+With the host library built:
+
+```sh
+cargo install --locked kani-verifier --version "$(cat .kani-version)"
+cargo kani setup
+LIBGHOSTTY_VT_DIRECTORY=$PWD/work/lib/host cargo kani -p ghostty_terminal
+```
+
+The `library (host)` check of `.github/workflows/check.yml` runs the proof.
 
 ## How to grade
 
@@ -158,6 +178,9 @@ Python 3.14 on x86_64 Linux. With another Python, install `cryptography` yoursel
 - A killed build leaves its `zig-global-*` directory beside the output.
 - Under `--system` Zig crashes when its global cache holds an archive of an optional package that
   the library does not use, so every build gets a new cache.
+- The Kani proof covers only `check` and `layout`; the library calls, the allocator callbacks and
+  the rest of the safe layer are not proved. Each proof was seen to fail once, by hand, and nothing
+  replays the faults.
 
 ## License
 

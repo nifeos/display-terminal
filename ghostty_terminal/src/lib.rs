@@ -6,6 +6,8 @@
 mod ffi;
 #[cfg(test)]
 mod tests;
+#[cfg(kani)]
+mod verification;
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::Cell;

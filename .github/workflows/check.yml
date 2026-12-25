@@ -93,6 +93,24 @@ jobs:
       - name: Grade the recordings
         if: matrix.target == 'host'
         run: cargo run --locked -p screen_grader -- recordings
+      - name: Install Kani
+        if: matrix.target == 'host'
+        run: |
+          # Installing from the runner's temporary directory uses its default toolchain, not the
+          # crate-pinned one, as crate-workflows `proofs.yml` does.
+          cd "$RUNNER_TEMP"
+          cargo install --locked kani-verifier --version "$(cat "$GITHUB_WORKSPACE/.kani-version")"
+          # The delays come from `helpers/kani-setup-retry.sh` of partsfoundry/crate-workflows.
+          for delay in 5 15 45 ""; do
+            cargo kani setup && break
+            if [ -z "$delay" ]; then
+              exit 1
+            fi
+            sleep "$delay"
+          done
+      - name: Prove the safe layer's conversions
+        if: matrix.target == 'host'
+        run: cargo kani -p ghostty_terminal
       - name: Test the crate against the freestanding library on Linux
         if: matrix.target == 'x86_64'
         run: |
