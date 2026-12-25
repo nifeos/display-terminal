@@ -78,7 +78,7 @@ const fn vtable<G: GlobalAlloc>() -> ffi::AllocatorVtable {
 /// `alignment` is the base 2 logarithm of the byte alignment (`allocator.h`).
 fn layout(len: usize, alignment: u8) -> Option<Layout> {
     let align = 1usize.checked_shl(alignment.into())?;
-    Layout::from_size_align(len, align).ok()
+    Layout::from_size_align(len.saturating_add(1), align).ok()
 }
 
 unsafe extern "C" fn alloc<G: GlobalAlloc>(
