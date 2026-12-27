@@ -1,0 +1,3 @@
+profile = "program"
+description = "nife's display terminal: a terminal drawn on a screen, full screen or in a window, built on libghostty-vt."
+topics = ["terminal", "terminal-emulator"]
